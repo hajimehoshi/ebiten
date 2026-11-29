@@ -78,8 +78,10 @@ const samplingTmplText = `{{if eq .Filter .FilterNearest}}
 	p1 := edge
 	// When inversedScale is 0 on an axis (e.g., constant source coordinate across a primitive),
 	// fall back to nearest sampling floor(src0Pos) on that axis without dividing by zero (Issue #4081).
-	blendRate := clamp((src0Pos - edge)/max(inversedScale, vec2(1e-6)) + 1/2.0, 0, 1)
-	rate := mix(blendRate, step(edge, src0Pos), step(inversedScale, vec2(0)))
+	// Positive widths are kept as is; only a zero-width axis uses a divisor of 1.
+	zeroWidth := step(inversedScale, vec2(0))
+	blendRate := clamp((src0Pos - edge)/(inversedScale+zeroWidth) + 1/2.0, 0, 1)
+	rate := mix(blendRate, step(edge, src0Pos), zeroWidth)
 {{end}}
 
 {{if eq .Address .AddressRepeat}}
