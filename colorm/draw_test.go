@@ -16,6 +16,7 @@ package colorm_test
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"testing"
@@ -369,5 +370,41 @@ func TestFilterPixelatedRotation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Issue #4081
+func TestFilterPixelatedTinyInversedScale(t *testing.T) {
+	// A tiny but positive footprint on X must not be widened: the footprint of dst pixel (0, 0)
+	// lies entirely inside the red texel, so the result must be opaque red.
+	opts := &ebiten.NewImageOptions{
+		Unmanaged: true,
+	}
+	src := ebiten.NewImageWithOptions(image.Rect(0, 0, 4, 4), opts)
+	red := color.RGBA{R: 0xff, A: 0xff}
+	src.Fill(red)
+
+	vs := []ebiten.Vertex{
+		{DstX: 0, DstY: 0, SrcX: 0, SrcY: 0, ColorR: 1, ColorG: 1, ColorB: 1, ColorA: 1},
+		{DstX: 4, DstY: 0, SrcX: 0x1p-20, SrcY: 0, ColorR: 1, ColorG: 1, ColorB: 1, ColorA: 1},
+		{DstX: 0, DstY: 4, SrcX: 0, SrcY: 4, ColorR: 1, ColorG: 1, ColorB: 1, ColorA: 1},
+	}
+	is := []uint16{0, 1, 2}
+	for _, useColorM := range []bool{false, true} {
+		dst := ebiten.NewImageWithOptions(image.Rect(0, 0, 4, 4), opts)
+		if useColorM {
+			colorm.DrawTriangles(dst, vs, is, src, colorm.ColorM{}, &colorm.DrawTrianglesOptions{
+				Filter:  ebiten.FilterPixelated,
+				Address: ebiten.AddressClampToZero,
+			})
+		} else {
+			dst.DrawTriangles(vs, is, src, &ebiten.DrawTrianglesOptions{
+				Filter:  ebiten.FilterPixelated,
+				Address: ebiten.AddressClampToZero,
+			})
+		}
+		if got := dst.At(0, 0); got != red {
+			t.Errorf("ColorM=%v: got: %v, want: %v", useColorM, got, red)
+		}
 	}
 }
