@@ -27,6 +27,7 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/internal/objcutil"
+	"github.com/hajimehoshi/ebiten/v2/internal/ui"
 )
 
 type textInputImpl struct {
@@ -131,10 +132,8 @@ var (
 	sel_convertRectToScreen  = objc.RegisterName("convertRectToScreen:")
 	sel_frame                = objc.RegisterName("frame")
 	sel_init                 = objc.RegisterName("init")
-	sel_mainWindow           = objc.RegisterName("mainWindow")
 	sel_makeFirstResponder   = objc.RegisterName("makeFirstResponder:")
 	sel_setFrame             = objc.RegisterName("setFrame:")
-	sel_sharedApplication    = objc.RegisterName("sharedApplication")
 	sel_window               = objc.RegisterName("window")
 	sel_string               = objc.RegisterName("string")
 	sel_length               = objc.RegisterName("length")
@@ -150,7 +149,6 @@ var (
 	class_NSArray            = objc.GetClass("NSArray")
 	class_NSView             = objc.GetClass("NSView")
 	class_NSAttributedString = objc.GetClass("NSAttributedString")
-	idNSApplication          = objc.ID(objc.GetClass("NSApplication"))
 )
 
 var theTextInputClient objc.ID
@@ -192,8 +190,12 @@ type nsRange struct {
 func (t *textInputImpl) start(bounds image.Rectangle) (<-chan textInputState, func()) {
 	t.endIfNeeded()
 
+	// The window can still be hidden until the first frame is presented (#2875, #4098).
+	window := objc.ID(ui.Get().CocoaWindowOnMainThread())
+	if window == 0 {
+		return nil, nil
+	}
 	tc := getTextInputClient()
-	window := idNSApplication.Send(sel_sharedApplication).Send(sel_mainWindow)
 	contentView := window.Send(sel_contentView)
 	contentView.Send(sel_addSubview, tc)
 	window.Send(sel_makeFirstResponder, tc)

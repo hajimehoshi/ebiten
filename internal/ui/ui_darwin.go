@@ -448,6 +448,21 @@ func (u *glfwBackend) nativeWindow() (uintptr, error) {
 	return u.window.GetCocoaWindow()
 }
 
+// CocoaWindowOnMainThread returns the NSWindow the game runs in, or 0 if there is none.
+//
+// CocoaWindowOnMainThread must be called from the main thread.
+func (u *UserInterface) CocoaWindowOnMainThread() uintptr {
+	b, ok := u.runningBackend().(*glfwBackend)
+	if !ok {
+		return 0
+	}
+	w, err := b.nativeWindow()
+	if err != nil {
+		return 0
+	}
+	return w
+}
+
 // isWindowOccluded reports whether no part of the window is visible on the screen.
 func (u *glfwBackend) isWindowOccluded() (bool, error) {
 	if occluded, ok := u.occlusionCache.get(time.Now()); ok {
