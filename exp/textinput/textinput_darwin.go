@@ -61,6 +61,16 @@ func (t *textInputImpl) Start(bounds image.Rectangle, _, _ string) (<-chan textI
 	return ch, end
 }
 
+// updateMarkedText reports the IME's marked text.
+func (t *textInputImpl) updateMarkedText(text string, startInBytes, endInBytes int) {
+	// Clearing marked text when there is none changes nothing, and reporting
+	// it would mark the key as consumed by the IME.
+	if text == "" && !t.marked {
+		return
+	}
+	t.update(text, startInBytes, endInBytes, noReplacement, noReplacement, commitNone)
+}
+
 func (t *textInputImpl) update(text string, startInBytes, endInBytes int, replacementStartInBytes, replacementEndInBytes int, kind commitKind) {
 	// A held commit precedes this state, as the IME reported it first.
 	t.releaseHeldCommit()
@@ -429,7 +439,7 @@ func setMarkedText(_ objc.ID, _ objc.SEL, str objc.ID, selectedRange nsRange, re
 
 	startInBytes := convertUTF16CountToByteCount(t, int(selectedRange.location))
 	endInBytes := convertUTF16CountToByteCount(t, int(selectedRange.location+selectedRange.length))
-	theTextInputImpl.update(t, startInBytes, endInBytes, noReplacement, noReplacement, commitNone)
+	theTextInputImpl.updateMarkedText(t, startInBytes, endInBytes)
 }
 
 func unmarkText(_ objc.ID, _ objc.SEL) {
@@ -450,6 +460,8 @@ func insertText(_ objc.ID, _ objc.SEL, str objc.ID, replacementRange nsRange) {
 	}
 
 	if str.Send(sel_length) == 1 && str.Send(sel_characterAtIndex, 0) < 0x20 {
+		// The IME passes the key on as its control character.
+		theTextInputImpl.passKeyThrough()
 		return
 	}
 
