@@ -634,6 +634,7 @@ func (c *commandQueueManager) finishCommandQueueFlush(queue *commandQueue, mode 
 	}
 	c.queuesInUse = c.queuesInUse[:0]
 	c.pool.put(queue)
+	graphics.EndFrame()
 }
 
 func (c *commandQueueManager) enqueueDrawTrianglesCommand(dst *Image, srcs [graphics.ShaderSrcImageCount]*Image, vertices []float32, indices []uint32, blend graphicsdriver.Blend, dstRegion image.Rectangle, srcRegions [graphics.ShaderSrcImageCount]image.Rectangle, shader *Shader, uniforms []uint32) {

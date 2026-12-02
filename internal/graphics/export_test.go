@@ -15,3 +15,5 @@
 package graphics
 
 var AdjustDestinationPixelForTesting = adjustDestinationPixel
+
+const BytesPoolMaxIdleFramesForTesting = bytesPoolMaxIdleFrames

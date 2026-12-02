@@ -79,3 +79,50 @@ func BenchmarkAdjustPixel(b *testing.B) {
 		graphics.AdjustDestinationPixelForTesting(float32(i) / 17)
 	}
 }
+
+func managedBytes(size int) ([]byte, func()) {
+	return graphics.NewManagedBytes(size, func([]byte) {}).GetAndRelease()
+}
+
+func TestManagedBytesDropIdleBytes(t *testing.T) {
+	const size = 1024
+
+	bs0, release := managedBytes(size)
+	release()
+	for range graphics.BytesPoolMaxIdleFramesForTesting {
+		graphics.EndFrame()
+	}
+	bs1, release := managedBytes(size)
+	release()
+	if &bs1[0] != &bs0[0] {
+		t.Errorf("bytes idle for %d frames: got a new slice, want the pooled one", graphics.BytesPoolMaxIdleFramesForTesting)
+	}
+
+	for range graphics.BytesPoolMaxIdleFramesForTesting + 1 {
+		graphics.EndFrame()
+	}
+	bs2, release := managedBytes(size)
+	release()
+	if &bs2[0] == &bs0[0] {
+		t.Errorf("bytes idle for %d frames: got the pooled slice, want a new one", graphics.BytesPoolMaxIdleFramesForTesting+1)
+	}
+}
+
+func TestManagedBytesSkipMuchLargerBytes(t *testing.T) {
+	const size = 1 << 16
+
+	bs0, release := managedBytes(2 * size)
+	release()
+
+	bs1, release1 := managedBytes(size - 1)
+	defer release1()
+	if &bs1[0] == &bs0[0] {
+		t.Errorf("size %d: got the pooled slice of size %d, want a new one", size-1, 2*size)
+	}
+
+	bs2, release2 := managedBytes(size)
+	defer release2()
+	if &bs2[0] != &bs0[0] {
+		t.Errorf("size %d: got a new slice, want the pooled one of size %d", size, 2*size)
+	}
+}
