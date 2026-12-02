@@ -14,6 +14,25 @@
 
 package metal
 
+import (
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal/mtl"
+)
+
 var AppendUniformVariables = appendUniformVariables
 
 var TakeUnusedBuffer = takeUnusedBuffer
+
+var NewShader = newShader
+
+func AwaitShaderInitialization(s *Shader) error {
+	return s.awaitInitialization()
+}
+
+func ShaderFunctions(s *Shader) (vs, fs mtl.Function) {
+	return s.vs, s.fs
+}
+
+func ShaderRenderPipelineState(s *Shader, device mtl.Device, blend graphicsdriver.Blend, screen bool) (mtl.RenderPipelineState, error) {
+	return s.RenderPipelineState(&view{device: device}, blend, screen)
+}
