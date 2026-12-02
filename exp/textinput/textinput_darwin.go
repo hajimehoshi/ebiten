@@ -459,10 +459,13 @@ func insertText(_ objc.ID, _ objc.SEL, str objc.ID, replacementRange nsRange) {
 		str = str.Send(sel_string)
 	}
 
-	if str.Send(sel_length) == 1 && str.Send(sel_characterAtIndex, 0) < 0x20 {
-		// The IME passes the key on as its control character.
-		theTextInputImpl.passKeyThrough()
-		return
+	if str.Send(sel_length) == 1 {
+		// The IME passes the key on as its control character: a C0 control or
+		// DEL (Forward Delete). C1 controls such as U+0085 (NEXT LINE) are text.
+		if c := str.Send(sel_characterAtIndex, 0); c < 0x20 || c == 0x7f {
+			theTextInputImpl.passKeyThrough()
+			return
+		}
 	}
 
 	// replaceStart's origin is the beginning of the current text.
