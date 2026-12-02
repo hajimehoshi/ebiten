@@ -384,6 +384,8 @@ func (u *UserInterface) updateImpl(force bool) (err error) {
 		}
 	}()
 
+	u.expireKeyboardLayoutMap()
+
 	if err := gamepad.Update(0, nil); err != nil {
 		return err
 	}
@@ -1020,12 +1022,16 @@ func (u *UserInterface) updateScreenSize() {
 
 func (u *UserInterface) readInputState(inputState *InputState) {
 	u.inputState.copyAndReset(inputState)
-	// Keep names stable within a tick, but refresh successful maps periodically:
-	// keyboard layouts can change while the page retains focus.
-	if time.Since(u.keyboardLayoutMapTime) >= time.Second {
-		u.keyboardLayoutMap = js.Value{}
-	}
 	u.keyboardLayoutMapRequested = false
+}
+
+func (u *UserInterface) expireKeyboardLayoutMap() {
+	// Draw can run with TPS set to zero, so expire successful maps at frame
+	// boundaries rather than relying on the next tick.
+	if !u.keyboardLayoutMap.IsUndefined() && time.Since(u.keyboardLayoutMapTime) >= time.Second {
+		u.keyboardLayoutMap = js.Value{}
+		u.keyboardLayoutMapRequested = false
+	}
 }
 
 func (u *UserInterface) Window() Window {

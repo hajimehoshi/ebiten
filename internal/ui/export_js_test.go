@@ -59,7 +59,8 @@ func NewKeyboardLayoutUIForTest(getLayoutMap js.Value) (*UserInterface, func()) 
 	}
 }
 
-func (u *UserInterface) ReadInputStateForTest() { var state InputState; u.readInputState(&state) }
-func (u *UserInterface) ExpireKeyboardLayoutForTest() {
+func (u *UserInterface) ReadInputStateForTest()          { var state InputState; u.readInputState(&state) }
+func (u *UserInterface) ExpireKeyboardLayoutMapForTest() { u.expireKeyboardLayoutMap() }
+func (u *UserInterface) AgeKeyboardLayoutMapForTest() {
 	u.keyboardLayoutMapTime = time.Now().Add(-2 * time.Second)
 }

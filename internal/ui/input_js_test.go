@@ -211,16 +211,17 @@ func TestKeyNameCachesLayoutAcrossTicks(t *testing.T) {
 	check("a", 1)
 	u.ReadInputStateForTest()
 	check("a", 1)
-	// A layout change while focused is detected after expiry, at a tick boundary.
-	u.ExpireKeyboardLayoutForTest()
+	// A frame can refresh an expired map even when no update reads input.
+	u.AgeKeyboardLayoutMapForTest()
 	check("a", 1)
-	u.ReadInputStateForTest()
+	u.ExpireKeyboardLayoutMapForTest()
 	check("q", 2)
 	// Transient errors remain limited to one request per tick and can recover.
-	u.ExpireKeyboardLayoutForTest()
-	u.ReadInputStateForTest()
+	u.AgeKeyboardLayoutMapForTest()
+	u.ExpireKeyboardLayoutMapForTest()
 	fail = true
 	check("", 3)
+	u.ExpireKeyboardLayoutMapForTest()
 	check("", 3)
 	fail = false
 	u.ReadInputStateForTest()

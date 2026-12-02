@@ -445,7 +445,7 @@ func (u *UserInterface) KeyName(key Key) string {
 		return ""
 	}
 
-	// Successful layout maps are cached until readInputState expires them.
+	// Successful layout maps are cached until a frame expires them.
 	// Request the layout map at most once per tick even on failure, so that a
 	// failing request does not cause a new request for every KeyName call.
 	if u.keyboardLayoutMap.IsUndefined() && !u.keyboardLayoutMapRequested {
