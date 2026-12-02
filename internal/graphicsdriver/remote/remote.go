@@ -58,17 +58,17 @@ type Host interface {
 // Graphics records the command stream emitted by the guest and forwards it to a Host. It is not safe
 // for concurrent use: the guest drives it from a single goroutine.
 type Graphics struct {
-	commands []vmprotocol.GraphicsCommand
+	commands batchBuffer[vmprotocol.GraphicsCommand]
 
 	// The recorded commands' payload slices are subslices of these reusable buffers, so a command is
-	// valid only until the next Flush truncates them.
-	verticesBuf   []float32
-	indicesBuf    []uint32
-	uniformsBuf   []uint32
-	dstRegionsBuf []graphicsdriver.DstRegion
-	regionsBuf    []image.Rectangle
-	pixelsBuf     []byte
-	pixelsListBuf [][]byte
+	// valid only until the next Flush resets them.
+	verticesBuf   batchBuffer[float32]
+	indicesBuf    batchBuffer[uint32]
+	uniformsBuf   batchBuffer[uint32]
+	dstRegionsBuf batchBuffer[graphicsdriver.DstRegion]
+	regionsBuf    batchBuffer[image.Rectangle]
+	pixelsBuf     batchBuffer[byte]
+	pixelsListBuf batchBuffer[[]byte]
 
 	nextImageID  graphicsdriver.ImageID
 	nextShaderID graphicsdriver.ShaderID
@@ -98,34 +98,79 @@ func (g *Graphics) SetHost(h Host) {
 }
 
 func (g *Graphics) record(c vmprotocol.GraphicsCommand) {
-	g.commands = append(g.commands, c)
+	g.commands.append(c)
 }
 
-// appendToBuf appends a copy of src to *buf and returns the appended portion, which stays valid until
-// *buf is truncated.
-func appendToBuf[E any](buf *[]E, src []E) []E {
-	start := len(*buf)
-	*buf = append(*buf, src...)
-	return (*buf)[start:len(*buf):len(*buf)]
+// maxUnderusedFlushCount is the number of consecutive flushes using less than half of a [batchBuffer]'s
+// backing array after which the array is shrunk.
+const maxUnderusedFlushCount = 60
+
+// batchBuffer holds elements referenced by the commands recorded between two flushes. Its backing array
+// is reused by later batches until [maxUnderusedFlushCount] consecutive batches have used less than half
+// of it.
+type batchBuffer[E any] struct {
+	elems []E
+
+	// underusedFlushCount is the number of consecutive flushes whose batch used less than half of the
+	// backing array.
+	underusedFlushCount int
+
+	// underusedPeakLen is the largest length that those batches reached.
+	underusedPeakLen int
+}
+
+// append appends a copy of src and returns the appended portion, which stays valid until the next
+// reset.
+func (b *batchBuffer[E]) append(src ...E) []E {
+	start := len(b.elems)
+	b.elems = append(b.elems, src...)
+	return b.elems[start:len(b.elems):len(b.elems)]
+}
+
+// extend lengthens the buffer by n elements and returns them for the caller to overwrite. They stay
+// valid until the next reset.
+func (b *batchBuffer[E]) extend(n int) []E {
+	start := len(b.elems)
+	b.elems = slices.Grow(b.elems, n)[:start+n]
+	return b.elems[start : start+n : start+n]
+}
+
+// reset empties the buffer for the next batch, zeroing its elements so that the data they reference is
+// released.
+func (b *batchBuffer[E]) reset() {
+	n := len(b.elems)
+	b.elems = slices.Delete(b.elems, 0, n)
+	if 2*n >= cap(b.elems) {
+		b.underusedFlushCount = 0
+		b.underusedPeakLen = 0
+		return
+	}
+	b.underusedFlushCount++
+	b.underusedPeakLen = max(b.underusedPeakLen, n)
+	if b.underusedFlushCount < maxUnderusedFlushCount {
+		return
+	}
+	// Size the new array for the largest recent batch so that a steady batch size is not reallocated.
+	b.elems = make([]E, 0, b.underusedPeakLen)
+	b.underusedFlushCount = 0
+	b.underusedPeakLen = 0
 }
 
 // Flush forwards the commands recorded since the last flush to the host and clears them. With no
 // host attached, the recorded commands are discarded.
 func (g *Graphics) Flush() error {
 	var err error
-	if g.host != nil && len(g.commands) > 0 {
-		err = g.host.SendGraphicsCommands(g.commands)
+	if g.host != nil && len(g.commands.elems) > 0 {
+		err = g.host.SendGraphicsCommands(g.commands.elems)
 	}
-	// Zero the command elements so the data they reference is released, and truncate the payload
-	// buffers, keeping every backing array for the next batch.
-	g.commands = slices.Delete(g.commands, 0, len(g.commands))
-	g.verticesBuf = g.verticesBuf[:0]
-	g.indicesBuf = g.indicesBuf[:0]
-	g.uniformsBuf = g.uniformsBuf[:0]
-	g.dstRegionsBuf = g.dstRegionsBuf[:0]
-	g.regionsBuf = g.regionsBuf[:0]
-	g.pixelsBuf = g.pixelsBuf[:0]
-	g.pixelsListBuf = slices.Delete(g.pixelsListBuf, 0, len(g.pixelsListBuf))
+	g.commands.reset()
+	g.verticesBuf.reset()
+	g.indicesBuf.reset()
+	g.uniformsBuf.reset()
+	g.dstRegionsBuf.reset()
+	g.regionsBuf.reset()
+	g.pixelsBuf.reset()
+	g.pixelsListBuf.reset()
 	return err
 }
 
@@ -178,8 +223,8 @@ func (g *Graphics) SetTransparent(transparent bool) {
 func (g *Graphics) SetVertices(vertices []float32, indices []uint32) error {
 	g.record(vmprotocol.GraphicsCommand{
 		Kind:     vmprotocol.GraphicsCommandKindSetVertices,
-		Vertices: appendToBuf(&g.verticesBuf, vertices),
-		Indices:  appendToBuf(&g.indicesBuf, indices),
+		Vertices: g.verticesBuf.append(vertices...),
+		Indices:  g.indicesBuf.append(indices...),
 	})
 	return nil
 }
@@ -258,10 +303,10 @@ func (g *Graphics) DrawTriangles(dst graphicsdriver.ImageID, srcs [graphics.Shad
 		Dst:         dst,
 		Srcs:        srcs,
 		ShaderID:    shader,
-		DstRegions:  appendToBuf(&g.dstRegionsBuf, dstRegions),
+		DstRegions:  g.dstRegionsBuf.append(dstRegions...),
 		IndexOffset: indexOffset,
 		Blend:       blend,
-		Uniforms:    appendToBuf(&g.uniformsBuf, uniforms),
+		Uniforms:    g.uniformsBuf.append(uniforms...),
 	})
 	return nil
 }
@@ -309,17 +354,17 @@ func (completedReadback) Dispose() {
 
 func (i *Image) WritePixels(args []graphicsdriver.PixelsArgs) error {
 	g := i.graphics
-	regionsStart := len(g.regionsBuf)
-	pixelsStart := len(g.pixelsListBuf)
-	for _, a := range args {
-		g.regionsBuf = append(g.regionsBuf, a.Region)
-		g.pixelsListBuf = append(g.pixelsListBuf, appendToBuf(&g.pixelsBuf, a.Pixels))
+	regions := g.regionsBuf.extend(len(args))
+	pixels := g.pixelsListBuf.extend(len(args))
+	for j, a := range args {
+		regions[j] = a.Region
+		pixels[j] = g.pixelsBuf.append(a.Pixels...)
 	}
 	g.record(vmprotocol.GraphicsCommand{
 		Kind:    vmprotocol.GraphicsCommandKindWritePixels,
 		ImageID: i.id,
-		Regions: g.regionsBuf[regionsStart:len(g.regionsBuf):len(g.regionsBuf)],
-		Pixels:  g.pixelsListBuf[pixelsStart:len(g.pixelsListBuf):len(g.pixelsListBuf)],
+		Regions: regions,
+		Pixels:  pixels,
 	})
 	return nil
 }
