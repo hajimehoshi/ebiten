@@ -52,7 +52,6 @@ var (
 	buildX          bool   // -x
 	buildO          string // -o
 	buildGcflags    string // -gcflags
-	buildLdflags    string // -ldflags
 	buildTarget     string // -target
 	buildTrimpath   bool   // -trimpath
 	buildWork       bool   // -work
@@ -105,7 +104,7 @@ func xmain() error {
 	flagset.Init("", flag.ExitOnError)
 	flagset.StringVar(&buildO, "o", "", "")
 	flagset.StringVar(&buildGcflags, "gcflags", "", "")
-	flagset.StringVar(&buildLdflags, "ldflags", "", "")
+	flagset.String("ldflags", "", "")
 	flagset.StringVar(&buildTarget, "target", "android", "")
 	flagset.StringVar(&buildBundleID, "bundleid", "", "")
 	flagset.StringVar(&buildIOSVersion, "iosversion", "7.0", "")
@@ -130,15 +129,7 @@ func xmain() error {
 		return err
 	}
 
-	// Add ldflags to suppress linker errors (#932).
-	// See https://github.com/golang/go/issues/17807
 	if buildTarget == "android" {
-		if buildLdflags != "" {
-			buildLdflags += " "
-		}
-		buildLdflags += "-extldflags=-Wl,-soname,libgojni.so"
-		args = appendBindLdflags(args, &flagset, buildLdflags)
-
 		if !isValidJavaPackageName(bindJavaPkg) {
 			return usageError(fmt.Sprintf("invalid Java package name: %s", bindJavaPkg))
 		}
@@ -175,16 +166,12 @@ func xmain() error {
 	return doBind(args, &flagset, buildTarget)
 }
 
-// appendBindLdflags overrides the forwarded linker flags before the package arguments.
-func appendBindLdflags(args []string, flagset *flag.FlagSet, ldflags string) []string {
-	result := []string{args[0]}
-	flagset.Visit(func(f *flag.Flag) {
-		if f.Name != "ldflags" {
-			result = append(result, "-"+f.Name+"="+f.Value.String())
-		}
-	})
-	result = append(result, "-ldflags="+ldflags, "--")
-	return append(result, flagset.Args()...)
+func androidCGOLdflags(flags string) string {
+	const soname = "-Wl,-soname,libgojni.so"
+	if flags = strings.TrimSpace(flags); flags != "" {
+		return flags + " " + soname
+	}
+	return soname
 }
 
 func osFromBuildTarget(buildTarget string) (string, error) {
@@ -240,7 +227,21 @@ func doBind(args []string, flagset *flag.FlagSet, buildOS string) error {
 
 	args = append(args, "github.com/hajimehoshi/ebiten/v2/mobile/ebitenmobileview")
 
+	// Set the Android SONAME without adding a second -extldflags, which
+	// would override the caller's flags. See #932.
+	var cgoLdflags string
+	if buildOS == "android" {
+		out, err := exec.Command("go", "env", "CGO_LDFLAGS").Output()
+		if err != nil {
+			return fmt.Errorf("go env CGO_LDFLAGS: %w", err)
+		}
+		cgoLdflags = androidCGOLdflags(string(out))
+	}
+
 	if buildN {
+		if cgoLdflags != "" {
+			fmt.Printf("CGO_LDFLAGS=%q ", cgoLdflags)
+		}
 		fmt.Print("gomobile")
 		for _, arg := range args {
 			fmt.Print(" ", arg)
@@ -250,6 +251,9 @@ func doBind(args []string, flagset *flag.FlagSet, buildOS string) error {
 	}
 
 	cmd := exec.Command("gomobile", args...)
+	if cgoLdflags != "" {
+		cmd.Env = append(cmd.Environ(), "CGO_LDFLAGS="+cgoLdflags)
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {

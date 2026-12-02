@@ -15,7 +15,7 @@
 package main
 
 var (
-	AppendBindLdflags      = appendBindLdflags
+	AndroidCGOLdflags      = androidCGOLdflags
 	FrameworkName          = frameworkName
 	IsValidJavaPackageName = isValidJavaPackageName
 )
