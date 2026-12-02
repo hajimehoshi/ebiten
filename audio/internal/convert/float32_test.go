@@ -186,10 +186,11 @@ func TestStereoSeekInvalidWhence(t *testing.T) {
 				if _, err := r.Read(make([]byte, 1)); !errors.Is(err, io.ErrShortBuffer) {
 					t.Fatal(err)
 				}
+				before := src.seekCalls
 				if _, err := r.Seek(8, whence); err == nil {
 					t.Errorf("Seek(8, %d) must return an error", whence)
 				}
-				if src.seeks != 0 {
+				if src.seekCalls != before {
 					t.Errorf("Seek(8, %d) reached the source", whence)
 				}
 				if got := readAligned(t, r); !bytes.Equal(got, want) {
@@ -353,10 +354,11 @@ func TestFloat32SeekCurrentAfterPartialSampleRead(t *testing.T) {
 	}
 }
 
-// seekCountingReader is an io.ReadSeeker that counts the seeks other than a query for the current position.
+// seekCountingReader counts both all Seek calls and the subset that are not position queries.
 type seekCountingReader struct {
-	r     io.ReadSeeker
-	seeks int
+	r         io.ReadSeeker
+	seekCalls int
+	seeks     int
 }
 
 func (s *seekCountingReader) Read(buf []byte) (int, error) {
@@ -364,6 +366,7 @@ func (s *seekCountingReader) Read(buf []byte) (int, error) {
 }
 
 func (s *seekCountingReader) Seek(offset int64, whence int) (int64, error) {
+	s.seekCalls++
 	if offset != 0 || whence != io.SeekCurrent {
 		s.seeks++
 	}
