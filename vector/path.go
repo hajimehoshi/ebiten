@@ -595,6 +595,8 @@ func euclideanMod(a, b float32) float32 {
 // If any coordinate, radius, or angle is infinite or NaN, Arc does nothing.
 // Otherwise, Arc panics if radius is negative, leaving the path unchanged.
 // If radius is zero, Arc adds a line to (x, y), or starts a sub-path there if none exists.
+// If endAngle is a positive multiple of 2π away from startAngle, Arc adds a full circle.
+// This allows for the rounding of float32 angles, as in startAngle+2*math.Pi.
 func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 	if !isRegular(float64(x)) || !isRegular(float64(y)) || !isRegular(float64(startAngle)) || !isRegular(float64(endAngle)) {
 		return
@@ -602,10 +604,41 @@ func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 	if !checkRegularNonNegative(float64(radius), "radius") {
 		return
 	}
-	p.addArc(float64(x), float64(y), float64(radius), startAngle, endAngle, dir)
+	p.addArcOrCircle(float64(x), float64(y), float64(radius), startAngle, endAngle, dir, isFullCircleSweep(startAngle, endAngle))
+}
+
+// isFullCircleSweep reports whether the sweep from startAngle to endAngle is a positive multiple
+// of 2π. The check is exact in float32: the larger of the two angles must be exactly the
+// float32 value obtained by moving a whole number of full turns from the smaller angle.
+// A tolerance in angle units would not work here: at large angles, one float32 step can be
+// bigger than the remainder of a partial sweep (e.g. 1_000_006.375 is one float32 step away
+// from the full-turn endpoint 1_000_006.3125), so a tolerance would turn partial arcs into
+// full circles. Comparing from the smaller angle matters: whichever angle is larger is the
+// one built by adding the sweep, so it is the one to compare against the full-turn endpoint.
+// The endpoint is computed both in float64 and in float32 arithmetic, since a caller may
+// construct the end angle either way (e.g. float32(a+2*math.Pi) vs a+2*math.Pi in float32),
+// and the two can differ by one float32 step. The direction does not matter for this check:
+// a full turn is a full circle in either direction, and dir only controls traversal in
+// addArcOrCircle.
+func isFullCircleSweep(startAngle, endAngle float32) bool {
+	lo := min(startAngle, endAngle)
+	hi := max(startAngle, endAngle)
+	n := math.Round((float64(hi) - float64(lo)) / (2 * math.Pi))
+	if n < 1 {
+		return false
+	}
+	expected64 := float32(float64(lo) + n*2*math.Pi)
+	expected32 := lo + float32(n*2*math.Pi)
+	return hi == expected64 || hi == expected32
 }
 
 func (p *Path) addArc(x, y, radius float64, startAngle, endAngle float32, dir Direction) {
+	p.addArcOrCircle(x, y, radius, startAngle, endAngle, dir, false)
+}
+
+// addArcOrCircle adds an arc to the path.
+// If fullCircle is true, the arc is a full circle, even if the angles do not differ by exactly a multiple of 2π.
+func (p *Path) addArcOrCircle(x, y, radius float64, startAngle, endAngle float32, dir Direction, fullCircle bool) {
 	if radius == 0 {
 		p.lineTo(x, y)
 		return
@@ -624,7 +657,8 @@ func (p *Path) addArc(x, y, radius float64, startAngle, endAngle float32, dir Di
 		da = float64(startAngle - endAngle)
 	}
 
-	if da == 0 && origStartAngle != origEndAngle {
+	// A sweep slightly bigger than 2π must not be reduced to a tiny arc.
+	if fullCircle || da == 0 && origStartAngle != origEndAngle {
 		da = 2 * math.Pi
 		if dir == Clockwise {
 			endAngle = startAngle + 2*math.Pi
