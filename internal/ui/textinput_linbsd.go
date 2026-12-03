@@ -46,6 +46,18 @@ func (u *UserInterface) ResetX11InputContextOnMainThread() {
 	_ = b.window.ResetInputContext()
 }
 
+// SetX11InputMethodEnabledOnMainThread sets whether the input method receives
+// the key presses of the window.
+//
+// SetX11InputMethodEnabledOnMainThread must be called from the main thread.
+func (u *UserInterface) SetX11InputMethodEnabledOnMainThread(enabled bool) {
+	b, ok := u.runningBackend().(*glfwBackend)
+	if !ok {
+		return
+	}
+	_ = b.window.SetInputMethodEnabled(enabled)
+}
+
 // SetX11TextInputHandlersOnMainThread registers the handlers the textinput
 // package receives input method events with. onPreedit reports a composition
 // update, where selStartInBytes and selEndInBytes delimit the highlighted part

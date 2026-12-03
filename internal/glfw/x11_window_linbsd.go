@@ -2115,7 +2115,7 @@ func processEvent(event *_XEvent) error {
 			}
 		}
 
-		if window.platform.ic != 0 {
+		if window.platform.ic != 0 && !window.platform.inputMethodDisabled {
 			xSetICFocus(window.platform.ic)
 		}
 

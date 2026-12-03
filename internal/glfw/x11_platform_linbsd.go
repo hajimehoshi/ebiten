@@ -43,6 +43,11 @@ type platformWindowState struct {
 	textInputCallback       TextInputCallback
 	textInputActiveCallback TextInputActiveCallback
 
+	// inputMethodDisabled reports whether the input context is kept unfocused
+	// even while the window has focus, so that the input method receives no key
+	// presses.
+	inputMethodDisabled bool
+
 	overrideRedirect bool
 	iconified        bool
 	maximized        bool

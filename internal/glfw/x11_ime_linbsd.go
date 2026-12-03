@@ -82,6 +82,35 @@ func (w *Window) SetTextInputActiveCallback(cbfun TextInputActiveCallback) (Text
 	return old, nil
 }
 
+// SetInputMethodEnabled sets whether the input method receives the key presses
+// of the window while the window has focus. The input method is enabled by
+// default. Disabling it does not discard the composition; see
+// ResetInputContext.
+//
+// SetInputMethodEnabled must be called from the main thread.
+func (w *Window) SetInputMethodEnabled(enabled bool) error {
+	if !_glfw.initialized {
+		return ErrNotInitialized
+	}
+	if w.platform.inputMethodDisabled == !enabled {
+		return nil
+	}
+	w.platform.inputMethodDisabled = !enabled
+	if w.platform.ic == 0 {
+		return nil
+	}
+	if !enabled {
+		xUnsetICFocus(w.platform.ic)
+		return nil
+	}
+	// The input context has the focus only while the window does. A window
+	// that gains it later hands it over on FocusIn.
+	if w.platformWindowFocused() {
+		xSetICFocus(w.platform.ic)
+	}
+	return nil
+}
+
 // textInputActive reports whether the application is taking text input.
 func (w *Window) textInputActive() bool {
 	if w.platform.textInputActiveCallback == nil {

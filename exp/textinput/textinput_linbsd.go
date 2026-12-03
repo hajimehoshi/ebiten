@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/internal/hook"
 	"github.com/hajimehoshi/ebiten/v2/internal/ui"
 )
 
@@ -45,10 +46,65 @@ type textInputImpl struct {
 
 	spotX, spotY int
 	spotSet      bool
+
+	// inputMethodDisabled reports whether the input method was disabled for the
+	// lack of a session. Accessed on the game thread only.
+	inputMethodDisabled bool
+
+	// idleTicks counts consecutive ticks without an active session while the
+	// input method is enabled; see disableInputMethodIfIdle. Accessed on the
+	// game thread only.
+	idleTicks int
+}
+
+func init() {
+	hook.AppendHookOnBeforeUpdateWithVMGuestInfo(func(vmGuest bool) error {
+		// A virtualization guest's text input is served by the host.
+		if vmGuest {
+			return nil
+		}
+		theTextInputImpl.disableInputMethodIfIdle()
+		return nil
+	})
 }
 
 func (t *textInputImpl) markIMEDiscardNeeded() {
 	t.discardNeeded.Store(true)
+}
+
+// disableInputMethodIfIdle keeps the input method from receiving key presses
+// once the caller stops inputting text, so that text typed without a session
+// does not reach the next one (#4100).
+//
+// disableInputMethodIfIdle is called on the game thread before Update.
+func (t *textInputImpl) disableInputMethodIfIdle() {
+	// A commit closes the event channel while the session stays active until
+	// the caller drains it, so the active session, not the channel, tells
+	// whether the caller is inputting text.
+	if t.inputMethodDisabled || t.events.getActiveSession() != nil {
+		t.idleTicks = 0
+		return
+	}
+	t.idleTicks++
+	// This runs before Update, where text inputting reopens. Finishing text
+	// inputting in one tick and reopening it in the next leaves one tick
+	// closed, so two mean the caller stopped.
+	if t.idleTicks < 2 {
+		return
+	}
+	t.idleTicks = 0
+	t.inputMethodDisabled = true
+	// Nothing here waits for an answer from the input method, as some input
+	// methods can leave a request unanswered for good. The composition it holds
+	// is discarded when the next session starts, when no key press has reached
+	// it since.
+	ebiten.RunOnMainThread(func() {
+		ui.Get().SetX11InputMethodEnabledOnMainThread(false)
+	})
+	t.markIMEDiscardNeeded()
+	// The states queued so far are for a caller that has stopped inputting
+	// text.
+	t.events.clearQueue()
 }
 
 func (t *textInputImpl) Start(bounds image.Rectangle, _, _ string) (<-chan textInputState, func()) {
@@ -117,21 +173,28 @@ func (t *textInputImpl) sendCommit(text string) {
 	t.events.end()
 }
 
-// updateIMEState places the input method's candidate window at the caret, and
-// discards an abandoned composition. It syncs with the main thread only when
-// there is something to update.
+// updateIMEState discards an abandoned composition, enables the input method
+// if it was disabled, and places its candidate window at the caret. It syncs
+// with the main thread only when there is something to update.
 func (t *textInputImpl) updateIMEState(bounds image.Rectangle) (discarded bool) {
 	bounds = caretBoundsInClientNativePixels(bounds)
 	x, y := bounds.Min.X, bounds.Max.Y
 	discard := t.discardNeeded.CompareAndSwap(true, false)
-	if !discard && t.spotSet && x == t.spotX && y == t.spotY {
+	enable := t.inputMethodDisabled
+	if !discard && !enable && t.spotSet && x == t.spotX && y == t.spotY {
 		return false
 	}
+	t.inputMethodDisabled = false
 	t.spotX, t.spotY = x, y
 	t.spotSet = true
 	ebiten.RunOnMainThread(func() {
+		// Discarding first keeps the input method from resuming the abandoned
+		// composition once it receives key presses again.
 		if discard {
 			ui.Get().ResetX11InputContextOnMainThread()
+		}
+		if enable {
+			ui.Get().SetX11InputMethodEnabledOnMainThread(true)
 		}
 		ui.Get().SetX11InputContextSpotLocationOnMainThread(x, y)
 	})
