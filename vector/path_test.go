@@ -522,6 +522,46 @@ func TestArcSmallSweep(t *testing.T) {
 	}
 }
 
+func TestArcPartialSweepAtLargeAngles(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A partial arc at large angles must not be treated as a full circle.
+	// 1_000_006.375 is one float32 step away from the full-turn endpoint 1_000_006.3125,
+	// so the remainder is representable and the arc is only a tiny sweep.
+	var p vector.Path
+	p.Arc(cx, cy, radius, 1_000_000, 1_000_006.375, vector.Clockwise)
+
+	if got := p.Bounds(); got.Dx() > 2 || got.Dy() > 4 {
+		t.Errorf("bounds: got: %v, want: a rectangle not bigger than 2x4", got)
+	}
+}
+
+func TestArcFullCircleCounterClockwise(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A counterclockwise full turn must be a full circle, even when the end angle is
+	// numerically larger than the start angle. This is the angle order from issue #3234.
+	a := float32(math.Pi / 5)
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, a, a+2*math.Pi, vector.CounterClockwise)
+
+	got := p.Bounds()
+	inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+	outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+	if !inner.In(got) || !got.In(outer) {
+		t.Errorf("bounds: got: %v, want: a rectangle between %v and %v", got, inner, outer)
+	}
+}
+
 // Issue #3330
 func TestFillPathSubImage(t *testing.T) {
 	dst := ebiten.NewImage(16, 16)
