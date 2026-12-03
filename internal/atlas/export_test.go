@@ -53,8 +53,8 @@ func (i *Image) PaddingSizeForTesting() int {
 }
 
 func (i *Image) BackendSizeForTesting() (int, int) {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	if i.backend == nil {
 		return 0, 0
 	}
@@ -62,14 +62,14 @@ func (i *Image) BackendSizeForTesting() (int, int) {
 }
 
 func (i *Image) IsOnSourceBackendForTesting() bool {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	return i.isOnSourceBackend()
 }
 
 func (i *Image) EnsureIsolatedFromSourceForTesting(backends []*backend) {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	i.ensureIsolatedFromSource(backends)
 }
 
@@ -84,8 +84,8 @@ func DeferredFuncCountForTesting() int {
 }
 
 func BackendCountForTesting() int {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	return len(theBackends)
 }
 

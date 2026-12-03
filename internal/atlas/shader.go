@@ -122,8 +122,8 @@ func (s *Shader) ensureShader() *graphicscommand.Shader {
 
 // Deallocate deallocates the internal state.
 func (s *Shader) Deallocate() {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		appendDeferred(func() {
