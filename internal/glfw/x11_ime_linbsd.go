@@ -17,8 +17,10 @@
 package glfw
 
 import (
+	"math"
 	"slices"
 	"sync"
+	"time"
 	"unicode"
 	"unsafe"
 
@@ -158,6 +160,16 @@ func inputMethodDestroyCallback(im uintptr, clientData uintptr, callData uintptr
 	return 0
 }
 
+// closeInputMethod closes the input method.
+//
+// closeInputMethod must be called from the main thread.
+func closeInputMethod() {
+	callInputMethod(func() {
+		xCloseIM(_glfw.platformWindow.im)
+	})
+	_glfw.platformWindow.im = 0
+}
+
 // createInputContext creates the window's X input context. The context is 0
 // when no input method is available.
 //
@@ -178,14 +190,16 @@ func (w *Window) createInputContext() {
 		_glfw.platformWindow.imStyle = _XIMPreeditNothing | _XIMStatusNothing
 	}
 
-	w.platform.ic = xCreateIC(_glfw.platformWindow.im,
-		"inputStyle",
-		_glfw.platformWindow.imStyle,
-		"clientWindow",
-		w.platform.handle,
-		"focusWindow",
-		w.platform.handle,
-		0)
+	callInputMethod(func() {
+		w.platform.ic = xCreateIC(_glfw.platformWindow.im,
+			"inputStyle",
+			_glfw.platformWindow.imStyle,
+			"clientWindow",
+			w.platform.handle,
+			"focusWindow",
+			w.platform.handle,
+			0)
+	})
 }
 
 // createOnTheSpotInputContext creates an input context that reports its
@@ -212,16 +226,20 @@ func (w *Window) createOnTheSpotInputContext() uintptr {
 	}
 	defer xFree(list)
 
-	return xCreateICPreedit(_glfw.platformWindow.im,
-		"inputStyle",
-		_glfw.platformWindow.imStyle,
-		"clientWindow",
-		w.platform.handle,
-		"focusWindow",
-		w.platform.handle,
-		"preeditAttributes",
-		list,
-		0)
+	var ic uintptr
+	callInputMethod(func() {
+		ic = xCreateICPreedit(_glfw.platformWindow.im,
+			"inputStyle",
+			_glfw.platformWindow.imStyle,
+			"clientWindow",
+			w.platform.handle,
+			"focusWindow",
+			w.platform.handle,
+			"preeditAttributes",
+			list,
+			0)
+	})
+	return ic
 }
 
 // preeditWindow returns the window the XIM callback client data identifies, or
@@ -292,7 +310,11 @@ func (w *Window) ResetInputContext() error {
 	// whenever one was visible, leaving the input method with nothing further
 	// to report. One that returns nothing may instead report the composition
 	// as a commit, so remember it to recognize it if it comes back.
-	if s := xmbResetIC(w.platform.ic); s != 0 {
+	var s uintptr
+	callInputMethod(func() {
+		s = xmbResetIC(w.platform.ic)
+	})
+	if s != 0 {
 		xFree(s)
 		w.platform.discardedText = ""
 	} else {
@@ -300,6 +322,134 @@ func (w *Window) ResetInputContext() error {
 	}
 	w.clearPreedit()
 	return nil
+}
+
+// The XNSpotLocation key and value. The nested list handed to XSetICValues
+// refers to both, so they live at package level. They are used on the main
+// thread only.
+var (
+	spotLocationName  = []byte("spotLocation\x00")
+	spotLocationValue _XPoint
+)
+
+// SetInputContextSpotLocation sets the position in the window, in pixels, that
+// the input method places its composition and candidate windows at.
+//
+// SetInputContextSpotLocation must be called from the main thread.
+func (w *Window) SetInputContextSpotLocation(x, y int) error {
+	if !_glfw.initialized {
+		return ErrNotInitialized
+	}
+	if w.platform.ic == 0 {
+		return nil
+	}
+	spotLocationValue = _XPoint{X: int16(x), Y: int16(y)}
+	list := xVaCreateNestedListPoint(0, &spotLocationName[0], &spotLocationValue, 0)
+	if list == 0 {
+		return nil
+	}
+	defer xFree(list)
+	callInputMethod(func() {
+		xSetICValues(w.platform.ic, "preeditAttributes", list, 0)
+	})
+	return nil
+}
+
+// inputMethodWakeUpInterval is how long callInputMethod waits for the input
+// method server before waking it up, and how often it wakes the server up
+// after that.
+const inputMethodWakeUpInterval = 100 * time.Millisecond
+
+// callInputMethod calls f, which sends a request to the input method server
+// and waits for the reply, and wakes the server up while the reply is late.
+//
+// callInputMethod must be called from the main thread.
+func callInputMethod(f func()) {
+	returned := make(chan struct{})
+	wakerDone := make(chan struct{})
+	timer := time.AfterFunc(inputMethodWakeUpInterval, func() {
+		defer close(wakerDone)
+		wakeUpInputMethodUntil(returned)
+	})
+	f()
+	close(returned)
+	if !timer.Stop() {
+		<-wakerDone
+	}
+}
+
+// wakeUpInputMethodUntil sends the input method servers wake-up events at
+// intervals until returned is closed.
+func wakeUpInputMethodUntil(returned <-chan struct{}) {
+	// fcitx5 5.1.12 and older can leave a request unread until another event
+	// arrives on its connection (fcitx/fcitx5#1304). Nothing else may send it
+	// one while the application waits for the reply, so the wait would never
+	// end. The main thread keeps its display locked while it waits, so the
+	// events are sent over another connection to the same display.
+	display := xOpenDisplay(0)
+	if display == 0 {
+		return
+	}
+	defer xCloseDisplay(display)
+
+	ticker := time.NewTicker(inputMethodWakeUpInterval)
+	defer ticker.Stop()
+	for {
+		sendInputMethodWakeUpEvents(display)
+		select {
+		case <-returned:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// sendInputMethodWakeUpEvents sends a client message that means nothing to
+// every input method server registered on the display.
+func sendInputMethodWakeUpEvents(display uintptr) {
+	servers := xInternAtom(display, "XIM_SERVERS", true)
+	if servers == _None {
+		return
+	}
+	messageType := xInternAtom(display, "_EBITENGINE_XIM_WAKE_UP", false)
+
+	// An X error on this display goes to the error handler installed before
+	// glfw's, which ends the process by default. Grabbing the server keeps a
+	// server window from being destroyed between finding it and sending to it.
+	xGrabServer(display)
+	defer func() {
+		xUngrabServer(display)
+		xFlush(display)
+	}()
+
+	// Xlib looks for the servers on the root window of the first screen.
+	var actualType _Atom
+	var actualFormat int32
+	var count, bytesAfter _Culong
+	var selectionsPtr uintptr
+	xGetWindowProperty(display, xRootWindow(display, 0), servers, 0, math.MaxInt, false, _XA_ATOM,
+		&actualType, &actualFormat, &count, &bytesAfter, &selectionsPtr)
+	if selectionsPtr == 0 {
+		return
+	}
+	defer xFree(selectionsPtr)
+	if actualType != _XA_ATOM || actualFormat != 32 {
+		return
+	}
+
+	for _, selection := range unsafe.Slice((*_Atom)(unsafe.Pointer(selectionsPtr)), count) {
+		owner := xGetSelectionOwner(display, selection)
+		if owner == _None {
+			continue
+		}
+		var event _XEvent
+		client := event.xclient()
+		client.Type = _ClientMessage
+		client.Window = owner
+		client.MessageType = messageType
+		client.Format = 32
+		xSendEvent(display, owner, false, 0, &event)
+	}
 }
 
 // consumeDiscardedText reports whether text is the composition a reset

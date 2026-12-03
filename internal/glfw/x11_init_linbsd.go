@@ -547,7 +547,11 @@ func createKeyTables() error {
 func usableInputMethodStyle() (_XIMStyle, bool) {
 	var stylesPtr uintptr
 
-	if xGetIMValues(_glfw.platformWindow.im, "queryInputStyle", &stylesPtr, 0) != 0 {
+	var failedName uintptr
+	callInputMethod(func() {
+		failedName = xGetIMValues(_glfw.platformWindow.im, "queryInputStyle", &stylesPtr, 0)
+	})
+	if failedName != 0 {
 		return 0, false
 	}
 
@@ -1152,15 +1156,16 @@ func platformInit() error {
 	if xSupportsLocale() {
 		xSetLocaleModifiers("")
 
-		_glfw.platformWindow.im = xOpenIM(_glfw.platformWindow.display, 0, 0, 0)
+		callInputMethod(func() {
+			_glfw.platformWindow.im = xOpenIM(_glfw.platformWindow.display, 0, 0, 0)
+		})
 		if _glfw.platformWindow.im != 0 {
 			style, ok := usableInputMethodStyle()
 			if ok {
 				_glfw.platformWindow.imStyle = style
 				setInputMethodDestroyCallback()
 			} else {
-				xCloseIM(_glfw.platformWindow.im)
-				_glfw.platformWindow.im = 0
+				closeInputMethod()
 			}
 		}
 	}
@@ -1190,8 +1195,7 @@ func platformTerminate() error {
 	_glfw.platformWindow.clipboardString = ""
 
 	if _glfw.platformWindow.im != 0 {
-		xCloseIM(_glfw.platformWindow.im)
-		_glfw.platformWindow.im = 0
+		closeInputMethod()
 	}
 
 	if _glfw.platformWindow.display != 0 {

@@ -537,6 +537,12 @@ type _XIMPreeditCaretCallbackStruct struct {
 	Style     int32 // XIMCaretStyle
 }
 
+type _XPoint struct {
+	_ structs.HostLayout
+	X int16
+	Y int16
+}
+
 type _XRectangle struct {
 	_      structs.HostLayout
 	X      int16

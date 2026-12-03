@@ -83,6 +83,7 @@ var (
 	sizeofXIMText                = uintptr(C.sizeof_XIMText)
 	sizeofXIMPreeditDrawCB       = uintptr(C.sizeof_XIMPreeditDrawCallbackStruct)
 	sizeofXIMPreeditCaretCB      = uintptr(C.sizeof_XIMPreeditCaretCallbackStruct)
+	sizeofXPoint                 = uintptr(C.sizeof_XPoint)
 	sizeofXRectangle             = uintptr(C.sizeof_XRectangle)
 	sizeofXkbDescRec             = uintptr(C.sizeof_XkbDescRec)
 	sizeofXkbNamesRec            = uintptr(C.sizeof_XkbNamesRec)

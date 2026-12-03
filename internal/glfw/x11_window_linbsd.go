@@ -2396,7 +2396,9 @@ func (w *Window) platformDestroyWindow() error {
 	}
 
 	if w.platform.ic != 0 {
-		xDestroyIC(w.platform.ic)
+		callInputMethod(func() {
+			xDestroyIC(w.platform.ic)
+		})
 		w.platform.ic = 0
 	}
 

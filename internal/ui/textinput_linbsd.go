@@ -20,20 +20,18 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/internal/glfw"
 )
 
-// X11InputContextOnMainThread is called from the main thread.
-// The textinput package invokes X11InputContextOnMainThread to get the
-// window's X input context (XIC), which is 0 when no input method is
-// available.
-func (u *UserInterface) X11InputContextOnMainThread() uintptr {
+// SetX11InputContextSpotLocationOnMainThread sets the position in the window,
+// in pixels, that the input method places its composition and candidate
+// windows at.
+//
+// SetX11InputContextSpotLocationOnMainThread must be called from the main
+// thread.
+func (u *UserInterface) SetX11InputContextSpotLocationOnMainThread(x, y int) {
 	b, ok := u.runningBackend().(*glfwBackend)
 	if !ok {
-		return 0
+		return
 	}
-	ic, err := b.window.GetX11InputContext()
-	if err != nil {
-		return 0
-	}
-	return ic
+	_ = b.window.SetInputContextSpotLocation(x, y)
 }
 
 // ResetX11InputContextOnMainThread discards the composition the input method

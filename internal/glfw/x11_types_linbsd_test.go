@@ -231,6 +231,10 @@ func TestXlibStructLayouts(t *testing.T) {
 		{"XIMStyles.SupportedStyles", unsafe.Offsetof(glfw.XIMStyles{}.SupportedStyles), 8},
 		{"sizeof XIMStyles", unsafe.Sizeof(glfw.XIMStyles{}), 16},
 
+		{"XPoint.X", unsafe.Offsetof(glfw.XPoint{}.X), 0},
+		{"XPoint.Y", unsafe.Offsetof(glfw.XPoint{}.Y), 2},
+		{"sizeof XPoint", unsafe.Sizeof(glfw.XPoint{}), 4},
+
 		{"XRectangle.X", unsafe.Offsetof(glfw.XRectangle{}.X), 0},
 		{"XRectangle.Y", unsafe.Offsetof(glfw.XRectangle{}.Y), 2},
 		{"XRectangle.Width", unsafe.Offsetof(glfw.XRectangle{}.Width), 4},
