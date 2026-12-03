@@ -56,8 +56,8 @@ func (i *Image) PaddingSizeForTesting() int {
 }
 
 func (i *Image) BackendSizeForTesting() (int, int) {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	if i.backend == nil {
 		return 0, 0
 	}
@@ -65,28 +65,28 @@ func (i *Image) BackendSizeForTesting() (int, int) {
 }
 
 func (i *Image) IsOnSourceBackendForTesting() bool {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	return i.isOnSourceBackend()
 }
 
 func (i *Image) EnsureIsolatedFromSourceForTesting(backends []*backend) {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	i.ensureIsolatedFromSource(backends)
 }
 
 func FlushDeferredForTesting() {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	flushDeferred()
 }
 
 func (i *Image) IsDeallocatedFuncForTesting() func() bool {
 	impl := i.imageImpl
 	return func() bool {
-		backendsM.Lock()
-		defer backendsM.Unlock()
+		theLocks.lockBackends()
+		defer theLocks.unlockBackends()
 		return impl.backend == nil
 	}
 }
@@ -94,8 +94,8 @@ func (i *Image) IsDeallocatedFuncForTesting() func() bool {
 var FloorPowerOf2 = floorPowerOf2
 
 func BackendCountForTesting() int {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	return len(theBackends)
 }
 

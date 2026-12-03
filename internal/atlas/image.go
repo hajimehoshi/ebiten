@@ -194,9 +194,48 @@ func clearImage(dst *graphicscommand.Image, region image.Rectangle) {
 	dst.DrawTriangles([graphics.ShaderSrcImageCount]*graphicscommand.Image{}, vs, is, graphicsdriver.BlendClear, region, [graphics.ShaderSrcImageCount]image.Rectangle{}, clearShader.ensureShader(), nil)
 }
 
+// locks holds the mutexes for the backends and the flushes.
+// The mutexes must be locked and unlocked only by the methods of locks.
+type locks struct {
+	// backendsMu is a mutex for critical sections of the backend and packing.Node objects.
+	backendsMu sync.Mutex
+
+	// flushMu serializes the flushes of the graphics commands that can happen between frames.
+	flushMu sync.Mutex
+}
+
+func (l *locks) lockBackends() {
+	l.backendsMu.Lock()
+}
+
+func (l *locks) unlockBackends() {
+	l.backendsMu.Unlock()
+}
+
+// lockFlush locks flushMu.
+// lockFlush must not be called with backendsMu locked. Use lockFlushAndBackends to lock both.
+func (l *locks) lockFlush() {
+	l.flushMu.Lock()
+}
+
+func (l *locks) unlockFlush() {
+	l.flushMu.Unlock()
+}
+
+// lockFlushAndBackends locks flushMu and backendsMu.
+func (l *locks) lockFlushAndBackends() {
+	l.flushMu.Lock()
+	l.backendsMu.Lock()
+}
+
+// unlockFlushAndBackends unlocks the mutexes locked by lockFlushAndBackends.
+func (l *locks) unlockFlushAndBackends() {
+	l.backendsMu.Unlock()
+	l.flushMu.Unlock()
+}
+
 var (
-	// backendsM is a mutex for critical sections of the backend and packing.Node objects.
-	backendsM sync.Mutex
+	theLocks locks
 
 	// inFrame indicates whether the current state is in between BeginFrame and EndFrame or not.
 	// If inFrame is false, function calls on an image should be deferred until the next BeginFrame.
@@ -444,8 +483,8 @@ func (i *Image) DrawTriangles(srcs [graphics.ShaderSrcImageCount]*Image, vertice
 		}
 	}
 
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		vs := make([]float32, len(vertices))
@@ -541,8 +580,8 @@ func (i *Image) drawTriangles(srcs [graphics.ShaderSrcImageCount]*Image, vertice
 
 // WritePixels replaces the pixels on the image.
 func (i *Image) WritePixels(pix []byte, region image.Rectangle) {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		copied := make([]byte, len(pix))
@@ -632,8 +671,8 @@ type deferredReadPixels struct {
 
 // ReadPixelsAsync starts a pixel read-back and returns its result without waiting for a frame.
 func (i *Image) ReadPixelsAsync(pixels []byte, region image.Rectangle) *graphicscommand.PixelReadback {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	result := graphicscommand.NewPixelReadback()
 
@@ -667,7 +706,7 @@ func (i *Image) ReadPixelsAsync(pixels []byte, region image.Rectangle) *graphics
 }
 
 // readPixelsAsync queues a pixel read-back that completes result.
-// readPixelsAsync must be called in a frame with backendsM locked.
+// readPixelsAsync must be called in a frame with backendsMu locked.
 func (i *Image) readPixelsAsync(pixels []byte, region image.Rectangle, result *graphicscommand.PixelReadback) {
 	if i.backend == nil || i.backend.backendImage == nil {
 		clear(pixels)
@@ -687,10 +726,10 @@ func (i *Image) readPixelsAsync(pixels []byte, region image.Rectangle, result *g
 // Deallocate deallocates the internal state.
 // Even after this call, the image is still available as a new cleared image.
 func (i *Image) Deallocate() {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
-	// i.cleanup is rewritten under backendsM e.g. at moveTo.
+	// i.cleanup is rewritten under backendsMu e.g. at moveTo.
 	i.cleanup.Stop()
 
 	if !inFrame {
@@ -746,8 +785,8 @@ func (i *imageImpl) deallocateImpl() {
 // MaxImageSize returns the maximum width and height of an image in pixels.
 // MaxImageSize returns 0 before the graphics driver is ready.
 func MaxImageSize() int {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	return maxSize
 }
 
@@ -883,8 +922,8 @@ loop:
 }
 
 func (i *Image) DumpScreenshot(graphicsDriver graphicsdriver.Graphics, path string, blackbg bool) (string, error) {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		panic("atlas: DumpScreenshot must be called in between BeginFrame and EndFrame")
@@ -895,8 +934,8 @@ func (i *Image) DumpScreenshot(graphicsDriver graphicsdriver.Graphics, path stri
 
 // FlushAndPollPixelReadbacks submits pending commands and checks read-back completion.
 func FlushAndPollPixelReadbacks(graphicsDriver graphicsdriver.Graphics) error {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockFlushAndBackends()
+	defer theLocks.unlockFlushAndBackends()
 
 	return graphicscommand.FlushAndPollPixelReadbacks(graphicsDriver)
 }
@@ -904,7 +943,7 @@ func FlushAndPollPixelReadbacks(graphicsDriver graphicsdriver.Graphics) error {
 // FlushAndWaitPixelReadbacks submits pending commands and completes the given read-backs.
 // A read-back requested between frames is waited for until the next frame queues it.
 func FlushAndWaitPixelReadbacks(graphicsDriver graphicsdriver.Graphics, results []*graphicscommand.PixelReadback) error {
-	// backendsM must not be held while waiting, as BeginFrame needs it to queue the read-backs.
+	// backendsMu must not be held while waiting, as BeginFrame needs it to queue the read-backs.
 	for {
 		queued := deferredReadPixelsQueued(results)
 		if queued == nil {
@@ -913,8 +952,8 @@ func FlushAndWaitPixelReadbacks(graphicsDriver graphicsdriver.Graphics, results 
 		<-queued
 	}
 
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockFlushAndBackends()
+	defer theLocks.unlockFlushAndBackends()
 
 	return graphicscommand.FlushAndWaitPixelReadbacks(graphicsDriver, results)
 }
@@ -922,8 +961,8 @@ func FlushAndWaitPixelReadbacks(graphicsDriver graphicsdriver.Graphics, results 
 // deferredReadPixelsQueued returns the channel closed when the first of results that is not queued yet
 // is queued, or nil when all of results are queued.
 func deferredReadPixelsQueued(results []*graphicscommand.PixelReadback) <-chan struct{} {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	for _, d := range theDeferredReadPixels {
 		if slices.Contains(results, d.result) {
@@ -935,8 +974,8 @@ func deferredReadPixelsQueued(results []*graphicscommand.PixelReadback) <-chan s
 
 // AbortReadPixels completes pending, queued, and deferred pixel read-backs with an error.
 func AbortReadPixels() {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockFlushAndBackends()
+	defer theLocks.unlockFlushAndBackends()
 
 	for _, d := range theDeferredReadPixels {
 		d.result.Abort()
@@ -949,8 +988,8 @@ func AbortReadPixels() {
 }
 
 func EndFrame(graphicsDriver graphicsdriver.Graphics) error {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	defer func() {
 		inFrame = false
 	}()
@@ -1009,9 +1048,33 @@ func EndFrame(graphicsDriver graphicsdriver.Graphics) error {
 	return nil
 }
 
+// FlushCommands flushes the recorded graphics commands, and presents the screen if present is true.
+// FlushCommands must be called between EndFrame and the next BeginFrame.
 func FlushCommands(graphicsDriver graphicsdriver.Graphics, present bool) error {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockFlush()
+	defer theLocks.unlockFlush()
+
+	logBackendImagesBetweenFrames()
+
+	mode := graphicsdriver.FlushModeEndFrame
+	if present {
+		mode = graphicsdriver.FlushModePresent
+	}
+	// backendsMu is not locked during the flush, which can wait for the display with vsync on. Image operations
+	// from other goroutines are only deferred between frames, but they need backendsMu to do so (#4103).
+	// Graphics commands are recorded only in a frame, so no command is recorded during this flush.
+	if err := graphicscommand.FlushCommands(graphicsDriver, mode); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// logBackendImagesBetweenFrames logs the backend images in the debug mode.
+// logBackendImagesBetweenFrames must be called between frames.
+func logBackendImagesBetweenFrames() {
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if inFrame {
 		panic("atlas: inFrame must be false in FlushCommands")
@@ -1028,16 +1091,6 @@ func FlushCommands(graphicsDriver graphicsdriver.Graphics, present bool) error {
 		}
 		graphicscommand.LogImagesInfo(imgs)
 	}
-
-	mode := graphicsdriver.FlushModeEndFrame
-	if present {
-		mode = graphicsdriver.FlushModePresent
-	}
-	if err := graphicscommand.FlushCommands(graphicsDriver, mode); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func floorPowerOf2(x int) int {
@@ -1048,8 +1101,8 @@ func floorPowerOf2(x int) int {
 }
 
 func BeginFrame(graphicsDriver graphicsdriver.Graphics) error {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if inFrame {
 		panic("atlas: inFrame must be false in BeginFrame")
@@ -1127,8 +1180,8 @@ func BeginFrame(graphicsDriver graphicsdriver.Graphics) error {
 }
 
 func DumpImages(graphicsDriver graphicsdriver.Graphics, dir string) (string, error) {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		panic("atlas: DumpImages must be called in between BeginFrame and EndFrame")
@@ -1145,8 +1198,8 @@ func DumpImages(graphicsDriver graphicsdriver.Graphics, dir string) (string, err
 }
 
 func TotalGPUImageMemoryUsageInBytes() int64 {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	var sum int64
 	for _, b := range theBackends {
