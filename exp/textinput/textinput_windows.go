@@ -82,12 +82,7 @@ func (t *textInputImpl) Start(bounds image.Rectangle, _, _ string) (<-chan textI
 			if t.immContext != 0 {
 				return
 			}
-			c, err := _ImmAssociateContext(t.window, 0)
-			if err != nil {
-				t.err = err
-				return
-			}
-			t.immContext = c
+			t.immContext = _ImmAssociateContext(t.window, 0)
 			t.events.end()
 		})
 	}
@@ -127,9 +122,7 @@ func (t *textInputImpl) start(bounds image.Rectangle) (err error) {
 	}
 
 	if t.immContext != 0 {
-		if _, err := _ImmAssociateContext(t.window, t.immContext); err != nil {
-			return err
-		}
+		_ImmAssociateContext(t.window, t.immContext)
 		t.immContext = 0
 	}
 	h := _ImmGetContext(t.window)

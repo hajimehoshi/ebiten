@@ -78,8 +78,9 @@ type _RECT struct {
 }
 
 var (
-	imm32  = windows.NewLazySystemDLL("imm32.dll")
-	user32 = windows.NewLazySystemDLL("user32.dll")
+	imm32    = windows.NewLazySystemDLL("imm32.dll")
+	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	user32   = windows.NewLazySystemDLL("user32.dll")
 
 	procImmAssociateContext      = imm32.NewProc("ImmAssociateContext")
 	procImmGetCompositionStringW = imm32.NewProc("ImmGetCompositionStringW")
@@ -91,7 +92,17 @@ var (
 	procGetActiveWindow   = user32.NewProc("GetActiveWindow")
 	procSetWindowLongW    = user32.NewProc("SetWindowLongW")    // 32-Bit Windows version.
 	procSetWindowLongPtrW = user32.NewProc("SetWindowLongPtrW") // 64-Bit Windows version.
+
+	procSetLastError = kernel32.NewProc("SetLastError")
 )
+
+// clearLastError clears the calling thread's last-error information. Some Win32
+// functions return zero both for a legitimate value and on failure, and such
+// functions do not clear the last error on success. The prescribed way to tell
+// the two apart is to clear the last error before the call and read it after.
+func clearLastError() {
+	procSetLastError.Call(0)
+}
 
 func _CallWindowProcW(lpPrevWndFunc uintptr, hWnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	r, _, _ := procCallWindowProcW.Call(lpPrevWndFunc, hWnd, uintptr(msg), wParam, lParam)
@@ -103,12 +114,12 @@ func _GetActiveWindow() windows.HWND {
 	return windows.HWND(r)
 }
 
-func _ImmAssociateContext(hwnd windows.HWND, hIMC uintptr) (uintptr, error) {
-	r, _, e := procImmAssociateContext.Call(uintptr(hwnd), hIMC)
-	if e != nil && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return 0, fmt.Errorf("textinput: ImmAssociateContext failed: %w", e)
-	}
-	return r, nil
+// _ImmAssociateContext returns the input context previously associated with the
+// window, which is legitimately 0 when there was none. ImmAssociateContext is
+// not documented to set the last error.
+func _ImmAssociateContext(hwnd windows.HWND, hIMC uintptr) uintptr {
+	r, _, _ := procImmAssociateContext.Call(uintptr(hwnd), hIMC)
+	return r
 }
 
 func _ImmGetCompositionStringW[T byte | uint16 | uint32](unnamedParam1 _HIMC, unnamedParam2 uint32, lpBuf []T) (uint32, error) {
@@ -116,7 +127,7 @@ func _ImmGetCompositionStringW[T byte | uint16 | uint32](unnamedParam1 _HIMC, un
 	if len(lpBuf) > 0 {
 		p = unsafe.Pointer(&lpBuf[0])
 	}
-	r, _, e := procImmGetCompositionStringW.Call(uintptr(unnamedParam1), uintptr(unnamedParam2), uintptr(p), uintptr(len(lpBuf))*unsafe.Sizeof(T(0)))
+	r, _, _ := procImmGetCompositionStringW.Call(uintptr(unnamedParam1), uintptr(unnamedParam2), uintptr(p), uintptr(len(lpBuf))*unsafe.Sizeof(T(0)))
 	runtime.KeepAlive(lpBuf)
 	// The return value is a LONG, so check the sign as a signed 32-bit integer.
 	if size := int32(r); size < 0 {
@@ -126,9 +137,6 @@ func _ImmGetCompositionStringW[T byte | uint16 | uint32](unnamedParam1 _HIMC, un
 			return 0, nil
 		}
 		return 0, fmt.Errorf("textinput: ImmGetCompositionStringW failed: %d", size)
-	}
-	if e != nil && e != windows.ERROR_SUCCESS {
-		return 0, fmt.Errorf("textinput: ImmGetCompositionStringW failed: %w", e)
 	}
 	return uint32(r), nil
 }
@@ -155,23 +163,19 @@ func _ImmGetContext(unnamedParam1 windows.HWND) _HIMC {
 }
 
 func _ImmReleaseContext(unnamedParam1 windows.HWND, unnamedParam2 _HIMC) error {
-	r, _, e := procImmReleaseContext.Call(uintptr(unnamedParam1), uintptr(unnamedParam2))
+	// ImmReleaseContext is not documented to set the last error.
+	r, _, _ := procImmReleaseContext.Call(uintptr(unnamedParam1), uintptr(unnamedParam2))
 	if int32(r) == 0 {
-		if e != nil && e != windows.ERROR_SUCCESS {
-			return fmt.Errorf("textinput: ImmReleaseContext failed: %w", e)
-		}
 		return fmt.Errorf("textinput: ImmReleaseContext returned 0")
 	}
 	return nil
 }
 
 func _ImmSetCandidateWindow(unnamedParam1 _HIMC, lpCandidate *_CANDIDATEFORM) error {
-	r, _, e := procImmSetCandidateWindow.Call(uintptr(unnamedParam1), uintptr(unsafe.Pointer(lpCandidate)))
+	// ImmSetCandidateWindow is not documented to set the last error.
+	r, _, _ := procImmSetCandidateWindow.Call(uintptr(unnamedParam1), uintptr(unsafe.Pointer(lpCandidate)))
 	runtime.KeepAlive(lpCandidate)
 	if int32(r) == 0 {
-		if e != nil && e != windows.ERROR_SUCCESS {
-			return fmt.Errorf("textinput: ImmSetCandidateWindow failed: %w", e)
-		}
 		return fmt.Errorf("textinput: ImmSetCandidateWindow returned 0")
 	}
 	return nil
@@ -186,12 +190,12 @@ func _SetWindowLongPtrW(hWnd windows.HWND, nIndex int32, dwNewLong uintptr) (uin
 		// 32-Bit Windows.
 		p = procSetWindowLongW
 	}
+	// The previous value can legitimately be 0, and SetWindowLongPtrW does not
+	// clear the last error on success.
+	clearLastError()
 	h, _, e := p.Call(uintptr(hWnd), uintptr(nIndex), dwNewLong)
-	if h == 0 {
-		if e != nil && e != windows.ERROR_SUCCESS {
-			return 0, fmt.Errorf("textinput: SetWindowLongPtrW failed: %w", e)
-		}
-		return 0, fmt.Errorf("textinput: SetWindowLongPtrW returned 0")
+	if h == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
+		return 0, fmt.Errorf("textinput: SetWindowLongPtrW failed: %w", e)
 	}
 	return h, nil
 }
