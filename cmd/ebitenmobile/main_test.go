@@ -110,15 +110,3 @@ func TestFrameworkName(t *testing.T) {
 		}
 	}
 }
-
-func TestAndroidCGOLdflags(t *testing.T) {
-	for _, tc := range []struct{ input, want string }{
-		{"", "-Wl,-soname,libgojni.so"},
-		{"-O2 -g\n", "-O2 -g -Wl,-soname,libgojni.so"},
-		{`-L"/path with spaces" -lcustom`, `-L"/path with spaces" -lcustom -Wl,-soname,libgojni.so`},
-	} {
-		if got := ebitenmobile.AndroidCGOLdflags(tc.input); got != tc.want {
-			t.Errorf("androidCGOLdflags(%q) = %q; want %q", tc.input, got, tc.want)
-		}
-	}
-}

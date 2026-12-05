@@ -15,7 +15,6 @@
 package main
 
 var (
-	AndroidCGOLdflags      = androidCGOLdflags
 	FrameworkName          = frameworkName
 	IsValidJavaPackageName = isValidJavaPackageName
 )
