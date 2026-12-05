@@ -26,13 +26,16 @@ import (
 //
 //	c_src: source alpha-premultiplied RGB values
 //	c_dst: destination alpha-premultiplied RGB values
-//	c_out: result alpha-premultiplied RGB values
+//	c_out: result RGB values
 //	α_src: source alpha values
 //	α_dst: destination alpha values
 //	α_out: result alpha values
 //
 //	c_out = BlendOperationRGB((BlendFactorSourceRGB) × c_src, (BlendFactorDestinationRGB) × c_dst)
 //	α_out = BlendOperationAlpha((BlendFactorSourceAlpha) × α_src, (BlendFactorDestinationAlpha) × α_dst)
+//
+// Custom blend factors or operations can produce output RGB channels greater
+// than the output alpha.
 //
 // The zero value of Blend is source-over (regular alpha blending).
 //
