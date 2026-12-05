@@ -765,6 +765,7 @@ var (
 	procSwapBuffers         = gdi32.NewProc("SwapBuffers")
 
 	procGetModuleHandleExW      = kernel32.NewProc("GetModuleHandleExW")
+	procSetLastError            = kernel32.NewProc("SetLastError")
 	procSetThreadExecutionState = kernel32.NewProc("SetThreadExecutionState")
 
 	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
@@ -874,6 +875,14 @@ var (
 	procWindowFromPoint               = user32.NewProc("WindowFromPoint")
 )
 
+// clearLastError clears the calling thread's last-error information. Some Win32
+// functions return zero both for a legitimate value and on failure, and such
+// functions do not clear the last error on success. The prescribed way to tell
+// the two apart is to clear the last error before the call and read it after.
+func clearLastError() {
+	procSetLastError.Call(0)
+}
+
 func initWGLExtensionFunctions() {
 	procWGLCreateContextAttribsARB = wglGetProcAddress("wglCreateContextAttribsARB")
 	procWGLGetExtensionsStringARB = wglGetProcAddress("wglGetExtensionsStringARB")
@@ -948,9 +957,10 @@ func _ChoosePixelFormat(hdc _HDC, ppfd *_PIXELFORMATDESCRIPTOR) (int32, error) {
 }
 
 func _ClientToScreen(hWnd windows.HWND, lpPoint *_POINT) error {
-	r, _, e := procClientToScreen.Call(uintptr(hWnd), uintptr(unsafe.Pointer(lpPoint)))
-	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return fmt.Errorf("glfw: ClientToScreen failed: %w", e)
+	// ClientToScreen is not documented to set the last error.
+	r, _, _ := procClientToScreen.Call(uintptr(hWnd), uintptr(unsafe.Pointer(lpPoint)))
+	if int32(r) == 0 {
+		return fmt.Errorf("glfw: ClientToScreen failed")
 	}
 	return nil
 }
@@ -1090,9 +1100,10 @@ func _DestroyWindow(hWnd windows.HWND) error {
 }
 
 func _DeleteObject(ho _HGDIOBJ) error {
-	r, _, e := procDeleteObject.Call(uintptr(ho))
-	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return fmt.Errorf("glfw: DeleteObject failed: %w", e)
+	// DeleteObject is not documented to set the last error.
+	r, _, _ := procDeleteObject.Call(uintptr(ho))
+	if int32(r) == 0 {
+		return fmt.Errorf("glfw: DeleteObject failed")
 	}
 	return nil
 }
@@ -1209,9 +1220,10 @@ func _EnumDisplayMonitors(hdc _HDC, lprcClip *_RECT, lpfnEnum uintptr, dwData un
 	// Call is marked //go:uintptrescapes, so the compiler moves dwData's referent to the heap and keeps it
 	// alive until Call returns. An _LPARAM is just an integer to the compiler, so its referent could stay on
 	// the stack, move when a callback grows the stack, and reach the next callback as a stale address.
-	r, _, e := procEnumDisplayMonitors.Call(uintptr(hdc), uintptr(unsafe.Pointer(lprcClip)), uintptr(lpfnEnum), uintptr(dwData))
-	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return fmt.Errorf("glfw: EnumDisplayMonitors failed: %w", e)
+	// EnumDisplayMonitors is not documented to set the last error.
+	r, _, _ := procEnumDisplayMonitors.Call(uintptr(hdc), uintptr(unsafe.Pointer(lprcClip)), uintptr(lpfnEnum), uintptr(dwData))
+	if int32(r) == 0 {
+		return fmt.Errorf("glfw: EnumDisplayMonitors failed")
 	}
 	return nil
 }
@@ -1275,6 +1287,8 @@ func _GetActiveWindow() windows.HWND {
 }
 
 func _GetClassLongPtrW(hWnd windows.HWND, nIndex int32) (uintptr, error) {
+	// A class value can legitimately be 0 (e.g. GCLP_HICONSM when the class has no small icon).
+	clearLastError()
 	r, _, e := procGetClassLongPtrW.Call(uintptr(hWnd), uintptr(nIndex))
 	if r == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
 		return 0, fmt.Errorf("glfw: GetClassLongPtrW failed: %w", e)
@@ -1283,6 +1297,8 @@ func _GetClassLongPtrW(hWnd windows.HWND, nIndex int32) (uintptr, error) {
 }
 
 func _GetClassLongW(hWnd windows.HWND, nIndex int32) (uint32, error) {
+	// A class value can legitimately be 0 (e.g. GCLP_HICONSM when the class has no small icon).
+	clearLastError()
 	r, _, e := procGetClassLongW.Call(uintptr(hWnd), uintptr(nIndex))
 	if uint32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
 		return 0, fmt.Errorf("glfw: GetClassLongW failed: %w", e)
@@ -1416,15 +1432,18 @@ func _GetRawInputData(hRawInput _HRAWINPUT, uiCommand uint32, pData unsafe.Point
 	return uint32(r), nil
 }
 
-func _GetSystemMetrics(nIndex int32) (int32, error) {
-	r, _, e := procGetSystemMetrics.Call(uintptr(nIndex))
-	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return 0, fmt.Errorf("glfw: GetSystemMetrics failed: %w", e)
-	}
-	return int32(r), nil
+// _GetSystemMetrics returns the requested system metric. GetSystemMetrics does
+// not provide extended error information with GetLastError, and 0 is a
+// legitimate value for some metrics such as SM_REMOTESESSION, so a failure
+// cannot be told apart from a value and no error is reported.
+func _GetSystemMetrics(nIndex int32) int32 {
+	r, _, _ := procGetSystemMetrics.Call(uintptr(nIndex))
+	return int32(r)
 }
 
 func _GetSystemMetricsForDpi(nIndex int32, dpi uint32) (int32, error) {
+	// 0 is a legitimate value for some metrics such as SM_REMOTESESSION.
+	clearLastError()
 	r, _, e := procGetSystemMetricsForDpi.Call(uintptr(nIndex), uintptr(dpi))
 	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
 		return 0, fmt.Errorf("glfw: GetSystemMetricsForDpi failed: %w", e)
@@ -1433,6 +1452,8 @@ func _GetSystemMetricsForDpi(nIndex int32, dpi uint32) (int32, error) {
 }
 
 func _GetWindowLongW(hWnd windows.HWND, nIndex int32) (int32, error) {
+	// A window style or an extra window/class value can legitimately be 0.
+	clearLastError()
 	r, _, e := procGetWindowLongW.Call(uintptr(hWnd), uintptr(nIndex))
 	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
 		return 0, fmt.Errorf("glfw: GetWindowLongW failed: %w", e)
@@ -1603,9 +1624,10 @@ func _ReleaseDC(hWnd windows.HWND, hDC _HDC) int32 {
 }
 
 func _ScreenToClient(hWnd windows.HWND, lpPoint *_POINT) error {
-	r, _, e := procScreenToClient.Call(uintptr(hWnd), uintptr(unsafe.Pointer(lpPoint)))
-	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return fmt.Errorf("glfw: ScreenToClient failed: %w", e)
+	// ScreenToClient is not documented to set the last error.
+	r, _, _ := procScreenToClient.Call(uintptr(hWnd), uintptr(unsafe.Pointer(lpPoint)))
+	if int32(r) == 0 {
+		return fmt.Errorf("glfw: ScreenToClient failed")
 	}
 	return nil
 }
@@ -1634,6 +1656,8 @@ func _SetCursorPos(x, y int32) error {
 }
 
 func _SetFocus(hWnd windows.HWND) (windows.HWND, error) {
+	// The previous focus window is legitimately 0 when no window had the focus.
+	clearLastError()
 	r, _, e := procSetFocus.Call(uintptr(hWnd))
 	if windows.HWND(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
 		return 0, fmt.Errorf("glfw: SetFocus failed: %w", e)
@@ -1689,6 +1713,8 @@ func _SetThreadExecutionState(esFlags _EXECUTION_STATE) _EXECUTION_STATE {
 }
 
 func _SetWindowLongW(hWnd windows.HWND, nIndex int32, dwNewLong int32) (int32, error) {
+	// SetWindowLongW does not clear the last error on success and the previous value can be 0.
+	clearLastError()
 	r, _, e := procSetWindowLongW.Call(uintptr(hWnd), uintptr(nIndex), uintptr(dwNewLong))
 	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
 		return 0, fmt.Errorf("glfw: SetWindowLongW failed: %w", e)
@@ -1869,9 +1895,10 @@ func wglGetExtensionsStringEXT_Available() bool {
 }
 
 func wglGetPixelFormatAttribivARB(hdc _HDC, iPixelFormat int32, iLayerPlane int32, nAttributes uint32, piAttributes *int32, piValues *int32) error {
-	r, _, e := syscall.Syscall6(procWGLGetPixelFormatAttribivARB, 6, uintptr(hdc), uintptr(iPixelFormat), uintptr(iLayerPlane), uintptr(nAttributes), uintptr(unsafe.Pointer(piAttributes)), uintptr(unsafe.Pointer(piValues)))
-	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return fmt.Errorf("glfw: wglGetPixelFormatAttribivARB failed: %w", e)
+	// WGL_ARB_pixel_format defines only the return value and no last-error contract.
+	r, _, _ := syscall.Syscall6(procWGLGetPixelFormatAttribivARB, 6, uintptr(hdc), uintptr(iPixelFormat), uintptr(iLayerPlane), uintptr(nAttributes), uintptr(unsafe.Pointer(piAttributes)), uintptr(unsafe.Pointer(piValues)))
+	if int32(r) == 0 {
+		return fmt.Errorf("glfw: wglGetPixelFormatAttribivARB failed")
 	}
 	return nil
 }
@@ -1902,9 +1929,10 @@ func wglShareLists(unnamedParam1 _HGLRC, unnamedParam2 _HGLRC) error {
 }
 
 func wglSwapIntervalEXT(interval int32) error {
-	r, _, e := syscall.Syscall(procWGLSwapIntervalEXT, 1, uintptr(interval), 0, 0)
-	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return fmt.Errorf("glfw: wglSwapIntervalEXT failed: %w", e)
+	// WGL_EXT_swap_control defines only the return value and no last-error contract.
+	r, _, _ := syscall.Syscall(procWGLSwapIntervalEXT, 1, uintptr(interval), 0, 0)
+	if int32(r) == 0 {
+		return fmt.Errorf("glfw: wglSwapIntervalEXT failed")
 	}
 	return nil
 }
