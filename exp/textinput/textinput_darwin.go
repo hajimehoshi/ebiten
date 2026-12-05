@@ -49,6 +49,12 @@ type textInputImpl struct {
 	// Accessed on the main thread only.
 	heldCommit *textInputState
 
+	// discardNeeded reports whether the IME can still hold marked text for a
+	// session that ended without the IME committing, to be discarded when the
+	// next session starts. Written on both the game thread and the main
+	// thread, read on the main thread.
+	discardNeeded atomic.Bool
+
 	// clientFocused reports whether a session made the text input client the
 	// first responder and it has not resigned since. Written on the main
 	// thread, read on the game thread.
@@ -67,7 +73,9 @@ func init() {
 	})
 }
 
+// markIMEDiscardNeeded is called on the game thread.
 func (t *textInputImpl) markIMEDiscardNeeded() {
+	t.discardNeeded.Store(true)
 }
 
 // releaseClientIfIdle gives the first responder back to the content view once
@@ -290,16 +298,21 @@ func (t *textInputImpl) start(bounds image.Rectangle) (<-chan textInputState, fu
 	window.Send(sel_makeFirstResponder, tc)
 	t.clientFocused.Store(window.Send(sel_firstResponder) == tc)
 
-	// Discard marked text left over from a previous session. The text input
-	// client is shared, so otherwise a previously focused field's uncommitted
-	// composition would continue into this session (#3463). This runs at
-	// session start, not teardown, because a new session can begin before the
-	// previous field ends its own.
-	if t.marked {
-		if ctx := tc.Send(sel_inputContext); ctx != 0 {
-			ctx.Send(sel_discardMarkedText)
+	// Discard marked text left over from a session that ended without the IME
+	// committing. The text input client is shared, so otherwise a previously
+	// focused field's uncommitted composition would continue into this session
+	// (#3463).
+	//
+	// Marked text alone does not tell that: a key that commits a composition
+	// can start the next one in the same key-down, after the commit ended the
+	// session. That composition is for this session (#4106).
+	if t.discardNeeded.CompareAndSwap(true, false) {
+		if t.marked {
+			if ctx := tc.Send(sel_inputContext); ctx != 0 {
+				ctx.Send(sel_discardMarkedText)
+			}
+			t.marked = false
 		}
-		t.marked = false
 
 		// The queued composition states describe the discarded marked text,
 		// and replaying them would show a composition the IME no longer holds.
@@ -619,6 +632,11 @@ func keyDown(self objc.ID, cmd objc.SEL, event objc.ID) {
 func resignFirstResponder(self objc.ID, cmd objc.SEL) bool {
 	theTextInputImpl.endIfNeeded()
 	ok := objcutil.SendSuper[bool](self, class_EbitengineTextInputClient, cmd)
+	// This ended the session without the IME committing, so the marked text the
+	// IME still holds is not for the next session.
+	if theTextInputImpl.marked {
+		theTextInputImpl.discardNeeded.Store(true)
+	}
 	// A client that keeps the first responder stays focused, so that releasing
 	// it is tried again.
 	if ok {
