@@ -301,11 +301,7 @@ func (u *glfwBackend) afterWindowCreation() error {
 	if err != nil {
 		return err
 	}
-	c, err := _ImmAssociateContext(w, 0)
-	if err != nil {
-		return err
-	}
-	u.immContext = c
+	u.immContext = _ImmAssociateContext(w, 0)
 	return nil
 }
 
@@ -326,9 +322,7 @@ func (u *glfwBackend) RestoreIMMContextOnMainThread() error {
 	if err != nil {
 		return err
 	}
-	if _, err := _ImmAssociateContext(w, u.immContext); err != nil {
-		return err
-	}
+	_ImmAssociateContext(w, u.immContext)
 	u.immContext = 0
 	return nil
 }
