@@ -486,6 +486,24 @@ func (s *textInputEvents) end() {
 	s.doEnd()
 }
 
+// endUncommitted ends the open session, if any, and reports whether the session
+// ended before taking a commit.
+func (s *textInputEvents) endUncommitted() bool {
+	s.m.Lock()
+	defer s.m.Unlock()
+	uncommitted := s.ch != nil && !s.sessionCommitted
+	s.doEnd()
+	return uncommitted
+}
+
+// endedWithinQueueCarry reports whether a session starting now follows the last
+// one closely enough to take over the states queued since.
+func (s *textInputEvents) endedWithinQueueCarry() bool {
+	s.m.Lock()
+	defer s.m.Unlock()
+	return withinQueueCarry(s.lastEndTick, s.currentTick())
+}
+
 // endByUser ends like end, recording that the ending is the user ending text
 // inputting from the platform side, e.g. by dismissing the virtual keyboard.
 // The record is kept even when the channel is already closed: a platform can

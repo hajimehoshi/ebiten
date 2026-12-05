@@ -20,6 +20,7 @@ import (
 	"image"
 	"math"
 	"structs"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego/cstrings"
@@ -31,9 +32,31 @@ import (
 
 type textInputImpl struct {
 	events *textInputEvents
+
+	// marked reports whether the last text the IME reported was marked text
+	// rather than a commit, so that the IME may still hold a composition.
+	// Accessed on the main thread only.
+	marked bool
+
+	// discardNeeded reports whether the IME can still hold marked text for a
+	// session that ended without the IME committing, to be discarded when the
+	// next session starts. Written on both the game thread and the main
+	// thread, read on the main thread.
+	discardNeeded atomic.Bool
 }
 
+// markIMEDiscardNeeded is called on the game thread.
 func (t *textInputImpl) markIMEDiscardNeeded() {
+	t.discardNeeded.Store(true)
+}
+
+// endFromCaller ends the open session, if any, on behalf of its caller.
+func (t *textInputImpl) endFromCaller() {
+	// A session the caller ends before it takes a commit ends without the IME
+	// committing.
+	if t.events.endUncommitted() {
+		t.discardNeeded.Store(true)
+	}
 }
 
 func (t *textInputImpl) Start(bounds image.Rectangle, _, _ string) (<-chan textInputState, func()) {
@@ -47,6 +70,7 @@ func (t *textInputImpl) Start(bounds image.Rectangle, _, _ string) (<-chan textI
 }
 
 func (t *textInputImpl) update(text string, startInBytes, endInBytes int, replacementStartInBytes, replacementEndInBytes int, kind commitKind) {
+	t.marked = !kind.committed() && text != ""
 	t.events.send(textInputState{
 		Text:                             text,
 		CompositionSelectionStartInBytes: startInBytes,
@@ -128,7 +152,7 @@ type nsRange struct {
 }
 
 func (t *textInputImpl) start(bounds image.Rectangle) (<-chan textInputState, func()) {
-	t.endIfNeeded()
+	t.endFromCaller()
 
 	tc := getTextInputClient()
 	window := idNSApplication.Send(sel_sharedApplication).Send(sel_mainWindow)
@@ -136,19 +160,30 @@ func (t *textInputImpl) start(bounds image.Rectangle) (<-chan textInputState, fu
 	contentView.Send(sel_addSubview, tc)
 	window.Send(sel_makeFirstResponder, tc)
 
-	// Discard marked text left over from a previous session. The text input
-	// client is shared, so otherwise a previously focused field's uncommitted
-	// composition would continue into this session (#3463). This runs at
-	// session start, not teardown, because a new session can begin before the
-	// previous field ends its own.
-	if ctx := tc.Send(sel_inputContext); ctx != 0 {
-		ctx.Send(sel_discardMarkedText)
-	}
+	// Discard marked text left over from a session that ended without the IME
+	// committing. The text input client is shared, so otherwise a previously
+	// focused field's uncommitted composition would continue into this session
+	// (#3463). The IME also composes keys typed with no session open, so marked
+	// text is left over as well when the previous session ended before the queue
+	// carry window.
+	//
+	// A key that commits a composition can start the next one in the same
+	// key-down, after the commit ended the session. That composition is for this
+	// session (#4106).
+	if t.discardNeeded.CompareAndSwap(true, false) || !t.events.endedWithinQueueCarry() {
+		if t.marked {
+			if ctx := tc.Send(sel_inputContext); ctx != 0 {
+				ctx.Send(sel_discardMarkedText)
+			}
+			t.marked = false
+		}
 
-	// Discarding the OS marked text leaves any Go-side queued states describing
-	// a composition that no longer exists on the OS side. Clear them so start()
-	// does not replay them into the new session as a live composition.
-	t.events.clearQueue()
+		// Discarding the OS marked text leaves any Go-side queued states
+		// describing a composition that no longer exists on the OS side. Clear
+		// them so start() does not replay them into the new session as a live
+		// composition.
+		t.events.clearQueue()
+	}
 
 	r := objc.Send[nsRect](contentView, sel_frame)
 	// The Y dirction is upward in the Cocoa coordinate system.
@@ -160,7 +195,10 @@ func (t *textInputImpl) start(bounds image.Rectangle) (<-chan textInputState, fu
 		size:   nsSize{width: float64(bounds.Dx()), height: float64(bounds.Dy())},
 	})
 
-	return t.events.start()
+	// A Field ends its session without reporting it through
+	// markIMEDiscardNeeded, e.g. when it loses the focus.
+	ch, _ := t.events.start()
+	return ch, t.endFromCaller
 }
 
 var class_EbitengineTextInputClient objc.Class
@@ -476,5 +514,11 @@ func doCommandBySelector(_ objc.ID, _ objc.SEL, _ objc.SEL) {
 
 func resignFirstResponder(self objc.ID, cmd objc.SEL) bool {
 	theTextInputImpl.endIfNeeded()
-	return objcutil.SendSuper[bool](self, class_EbitengineTextInputClient, cmd)
+	ok := objcutil.SendSuper[bool](self, class_EbitengineTextInputClient, cmd)
+	// This ended the session without the IME committing, so the marked text the
+	// IME still holds is not for the next session.
+	if theTextInputImpl.marked {
+		theTextInputImpl.discardNeeded.Store(true)
+	}
+	return ok
 }
