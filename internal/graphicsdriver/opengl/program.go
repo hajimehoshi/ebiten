@@ -19,6 +19,7 @@ package opengl
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"unsafe"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/graphics"
@@ -292,6 +293,14 @@ func (s *openGLState) setVertices(context *context, vertices []float32, indices 
 		// newElementArrayBuffer calls BindBuffer.
 		s.elementArrayBuffer = context.newElementArrayBuffer(newSize)
 		s.elementArrayBufferSizeInBytes = newSize
+	}
+
+	// Orphan the buffers before uploading. Otherwise a driver might copy or synchronize the whole buffer,
+	// which has the size of the largest upload so far, on every BufferSubData (#4111).
+	// On browsers, BufferData fills the new storage with zeros, which costs more than it saves.
+	if runtime.GOOS != "js" {
+		context.ctx.BufferInit(gl.ARRAY_BUFFER, s.arrayBufferSizeInBytes, gl.DYNAMIC_DRAW)
+		context.ctx.BufferInit(gl.ELEMENT_ARRAY_BUFFER, s.elementArrayBufferSizeInBytes, gl.DYNAMIC_DRAW)
 	}
 
 	// Note that the vertices and the indices passed to BufferSubData are not under GC management in the gl package.
