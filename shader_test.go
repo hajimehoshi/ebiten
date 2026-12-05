@@ -19,6 +19,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 
@@ -3536,4 +3537,42 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
 	}
 	s0.Deallocate()
 	s1.Deallocate()
+}
+
+func TestShaderNilUniform(t *testing.T) {
+	const w, h = 1, 1
+
+	dst := ebiten.NewImage(w, h)
+	defer dst.Deallocate()
+	s, err := ebiten.NewShader([]byte(`//kage:unit pixels
+
+package main
+
+var TintColor float
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	return vec4(TintColor, 0, 0, 1)
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer s.Deallocate()
+
+	defer func() {
+		e := recover()
+		if e == nil {
+			t.Error("DrawRectShader with a nil uniform value must panic but did not")
+			return
+		}
+		got := fmt.Sprint(e)
+		if !strings.Contains(got, "TintColor") || !strings.Contains(got, "(float)") {
+			t.Errorf("panic = %q, want uniform name TintColor and expected Kage type float", got)
+		}
+	}()
+
+	dst.DrawRectShader(w, h, s, &ebiten.DrawRectShaderOptions{
+		Uniforms: map[string]any{"TintColor": nil},
+	})
 }
