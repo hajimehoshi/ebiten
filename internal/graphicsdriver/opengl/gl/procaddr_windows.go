@@ -22,7 +22,9 @@ import (
 )
 
 var (
+	kernel32              = windows.NewLazySystemDLL("kernel32")
 	opengl32              = windows.NewLazySystemDLL("opengl32")
+	procSetLastError      = kernel32.NewProc("SetLastError")
 	procWglGetProcAddress = opengl32.NewProc("wglGetProcAddress")
 )
 
@@ -36,6 +38,11 @@ func (c *defaultContext) getProcAddress(namea string) (uintptr, error) {
 		return 0, err
 	}
 
+	// wglGetProcAddress returns NULL both when the driver does not export the
+	// function and on failure, and it does not clear the last error on success.
+	// Clear the last error so that the ERROR_PROC_NOT_FOUND test below sees only
+	// what this call set.
+	procSetLastError.Call(0)
 	r, _, err := procWglGetProcAddress.Call(uintptr(unsafe.Pointer(cname)))
 	if r != 0 {
 		return r, nil
