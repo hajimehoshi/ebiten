@@ -226,4 +226,15 @@ func TestKeyNameCachesLayoutAcrossTicks(t *testing.T) {
 	fail = false
 	u.ReadInputStateForTest()
 	check("q", 4)
+	// Draw can also retry an expired request without reading input.
+	u.AgeKeyboardLayoutMapForTest()
+	u.ExpireKeyboardLayoutMapForTest()
+	fail = true
+	check("", 5)
+	u.ExpireKeyboardLayoutMapForTest()
+	check("", 5)
+	fail = false
+	u.AgeKeyboardLayoutMapForTest()
+	u.ExpireKeyboardLayoutMapForTest()
+	check("q", 6)
 }

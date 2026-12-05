@@ -1026,9 +1026,9 @@ func (u *UserInterface) readInputState(inputState *InputState) {
 }
 
 func (u *UserInterface) expireKeyboardLayoutMap() {
-	// Draw can run with TPS set to zero, so expire successful maps at frame
-	// boundaries rather than relying on the next tick.
-	if !u.keyboardLayoutMap.IsUndefined() && time.Since(u.keyboardLayoutMapTime) >= time.Second {
+	// Draw can run with TPS set to zero, so expire cached maps or failed
+	// requests at frame boundaries rather than relying on the next tick.
+	if (u.keyboardLayoutMapRequested || !u.keyboardLayoutMap.IsUndefined()) && time.Since(u.keyboardLayoutMapTime) >= time.Second {
 		u.keyboardLayoutMap = js.Value{}
 		u.keyboardLayoutMapRequested = false
 	}
