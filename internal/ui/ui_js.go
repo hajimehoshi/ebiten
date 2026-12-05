@@ -131,10 +131,11 @@ type userInterfaceImpl struct {
 	savedOutsideHeight        float64
 	outsideSizeUnchangedCount int
 
-	keyboardLayoutMap js.Value
+	keyboardLayoutMap     js.Value
+	keyboardLayoutMapTime time.Time
 	// keyboardLayoutMapRequested is true once getLayoutMap has been requested
 	// in the current tick, even if the request failed. This is reset every
-	// tick along with keyboardLayoutMap so that a failing request is retried
+	// tick so that a failing request is retried
 	// at most once per tick, not on every KeyName call.
 	keyboardLayoutMapRequested bool
 
@@ -382,6 +383,8 @@ func (u *UserInterface) updateImpl(force bool) (err error) {
 			u.gameEnded = true
 		}
 	}()
+
+	u.expireKeyboardLayoutMap()
 
 	if err := gamepad.Update(0, nil); err != nil {
 		return err
@@ -1019,8 +1022,16 @@ func (u *UserInterface) updateScreenSize() {
 
 func (u *UserInterface) readInputState(inputState *InputState) {
 	u.inputState.copyAndReset(inputState)
-	u.keyboardLayoutMap = js.Value{}
 	u.keyboardLayoutMapRequested = false
+}
+
+func (u *UserInterface) expireKeyboardLayoutMap() {
+	// Draw can run with TPS set to zero, so expire cached maps or failed
+	// requests at frame boundaries rather than relying on the next tick.
+	if (u.keyboardLayoutMapRequested || !u.keyboardLayoutMap.IsUndefined()) && time.Since(u.keyboardLayoutMapTime) >= time.Second {
+		u.keyboardLayoutMap = js.Value{}
+		u.keyboardLayoutMapRequested = false
+	}
 }
 
 func (u *UserInterface) Window() Window {
