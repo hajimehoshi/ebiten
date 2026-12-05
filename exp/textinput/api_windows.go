@@ -100,6 +100,9 @@ var (
 // functions return zero both for a legitimate value and on failure, and such
 // functions do not clear the last error on success. The prescribed way to tell
 // the two apart is to clear the last error before the call and read it after.
+// The caller must pin its goroutine to the OS thread across the clear and the
+// call, since the last-error slot is per-thread and a goroutine can move to
+// another thread between the two Proc.Call invocations.
 func clearLastError() {
 	procSetLastError.Call(0)
 }
@@ -192,6 +195,8 @@ func _SetWindowLongPtrW(hWnd windows.HWND, nIndex int32, dwNewLong uintptr) (uin
 	}
 	// The previous value can legitimately be 0, and SetWindowLongPtrW does not
 	// clear the last error on success.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	clearLastError()
 	h, _, e := p.Call(uintptr(hWnd), uintptr(nIndex), dwNewLong)
 	if h == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {

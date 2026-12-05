@@ -879,6 +879,9 @@ var (
 // functions return zero both for a legitimate value and on failure, and such
 // functions do not clear the last error on success. The prescribed way to tell
 // the two apart is to clear the last error before the call and read it after.
+// The caller must pin its goroutine to the OS thread across the clear and the
+// call, since the last-error slot is per-thread and a goroutine can move to
+// another thread between the two Proc.Call invocations.
 func clearLastError() {
 	procSetLastError.Call(0)
 }
@@ -1288,6 +1291,8 @@ func _GetActiveWindow() windows.HWND {
 
 func _GetClassLongPtrW(hWnd windows.HWND, nIndex int32) (uintptr, error) {
 	// A class value can legitimately be 0 (e.g. GCLP_HICONSM when the class has no small icon).
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	clearLastError()
 	r, _, e := procGetClassLongPtrW.Call(uintptr(hWnd), uintptr(nIndex))
 	if r == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
@@ -1298,6 +1303,8 @@ func _GetClassLongPtrW(hWnd windows.HWND, nIndex int32) (uintptr, error) {
 
 func _GetClassLongW(hWnd windows.HWND, nIndex int32) (uint32, error) {
 	// A class value can legitimately be 0 (e.g. GCLP_HICONSM when the class has no small icon).
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	clearLastError()
 	r, _, e := procGetClassLongW.Call(uintptr(hWnd), uintptr(nIndex))
 	if uint32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
@@ -1443,6 +1450,8 @@ func _GetSystemMetrics(nIndex int32) int32 {
 
 func _GetSystemMetricsForDpi(nIndex int32, dpi uint32) (int32, error) {
 	// 0 is a legitimate value for some metrics such as SM_REMOTESESSION.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	clearLastError()
 	r, _, e := procGetSystemMetricsForDpi.Call(uintptr(nIndex), uintptr(dpi))
 	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
@@ -1453,6 +1462,8 @@ func _GetSystemMetricsForDpi(nIndex int32, dpi uint32) (int32, error) {
 
 func _GetWindowLongW(hWnd windows.HWND, nIndex int32) (int32, error) {
 	// A window style or an extra window/class value can legitimately be 0.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	clearLastError()
 	r, _, e := procGetWindowLongW.Call(uintptr(hWnd), uintptr(nIndex))
 	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
@@ -1657,6 +1668,8 @@ func _SetCursorPos(x, y int32) error {
 
 func _SetFocus(hWnd windows.HWND) (windows.HWND, error) {
 	// The previous focus window is legitimately 0 when no window had the focus.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	clearLastError()
 	r, _, e := procSetFocus.Call(uintptr(hWnd))
 	if windows.HWND(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
@@ -1714,6 +1727,8 @@ func _SetThreadExecutionState(esFlags _EXECUTION_STATE) _EXECUTION_STATE {
 
 func _SetWindowLongW(hWnd windows.HWND, nIndex int32, dwNewLong int32) (int32, error) {
 	// SetWindowLongW does not clear the last error on success and the previous value can be 0.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	clearLastError()
 	r, _, e := procSetWindowLongW.Call(uintptr(hWnd), uintptr(nIndex), uintptr(dwNewLong))
 	if int32(r) == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
