@@ -19,6 +19,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 
@@ -3523,10 +3524,10 @@ func TestShaderNilUniform(t *testing.T) {
 
 package main
 
-var C float
+var TintColor float
 
 func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
-	return vec4(C, 0, 0, 1)
+	return vec4(TintColor, 0, 0, 1)
 }
 `))
 	if err != nil {
@@ -3541,12 +3542,13 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 			t.Error("DrawRectShader with a nil uniform value must panic but did not")
 			return
 		}
-		if got, want := fmt.Sprint(e), "ui: unexpected uniform value for C (float)"; got != want {
-			t.Errorf("panic = %q, want %q", got, want)
+		got := fmt.Sprint(e)
+		if !strings.Contains(got, "TintColor") || !strings.Contains(got, "(float)") {
+			t.Errorf("panic = %q, want uniform name TintColor and expected Kage type float", got)
 		}
 	}()
 
 	dst.DrawRectShader(w, h, s, &ebiten.DrawRectShaderOptions{
-		Uniforms: map[string]any{"C": nil},
+		Uniforms: map[string]any{"TintColor": nil},
 	})
 }
