@@ -15,6 +15,7 @@
 package gamepad
 
 import (
+	"errors"
 	"fmt"
 	"structs"
 	"syscall"
@@ -139,6 +140,7 @@ var (
 	user32   = windows.NewLazySystemDLL("user32.dll")
 
 	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
+	procSetLastError     = kernel32.NewProc("SetLastError")
 
 	procCallWindowProcW        = user32.NewProc("CallWindowProcW")
 	procGetRawInputDeviceInfoW = user32.NewProc("GetRawInputDeviceInfoW")
@@ -217,6 +219,14 @@ func isXInputDLLAvailable() bool {
 	return procXInputGetCapabilities != nil
 }
 
+// clearLastError clears the calling thread's last-error information. Some Win32
+// functions return zero both for a legitimate value and on failure, and such
+// functions do not clear the last error on success. The prescribed way to tell
+// the two apart is to clear the last error before the call and read it after.
+func clearLastError() {
+	procSetLastError.Call(0)
+}
+
 func _GetModuleHandleW() (uintptr, error) {
 	m, _, e := procGetModuleHandleW.Call(0)
 	if m == 0 {
@@ -264,12 +274,12 @@ func _SetWindowLongPtrW(hWnd windows.HWND, nIndex int32, dwNewLong uintptr) (uin
 		// 32-Bit Windows.
 		p = procSetWindowLongW
 	}
+	// The previous value can legitimately be 0, and SetWindowLongPtrW does not
+	// clear the last error on success.
+	clearLastError()
 	h, _, e := p.Call(uintptr(hWnd), uintptr(nIndex), dwNewLong)
-	if h == 0 {
-		if e != nil && e != windows.ERROR_SUCCESS {
-			return 0, fmt.Errorf("gamepad: SetWindowLongPtrW failed: %w", e)
-		}
-		return 0, fmt.Errorf("gamepad: SetWindowLongPtrW returned 0")
+	if h == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
+		return 0, fmt.Errorf("gamepad: SetWindowLongPtrW failed: %w", e)
 	}
 	return h, nil
 }
