@@ -104,6 +104,7 @@ func xmain() error {
 	flagset.Init("", flag.ExitOnError)
 	flagset.StringVar(&buildO, "o", "", "")
 	flagset.StringVar(&buildGcflags, "gcflags", "", "")
+	// Register -ldflags for parsing; its original value is forwarded to gomobile in args.
 	flagset.String("ldflags", "", "")
 	flagset.StringVar(&buildTarget, "target", "android", "")
 	flagset.StringVar(&buildBundleID, "bundleid", "", "")
