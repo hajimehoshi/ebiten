@@ -562,6 +562,30 @@ func TestArcFullCircleCounterClockwise(t *testing.T) {
 	}
 }
 
+func TestArcFullCircleCounterClockwiseSubtractedTurn(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A counterclockwise full turn built by subtracting 2π must also be a full circle.
+	// Hajime Hoshi reproduced this on macOS arm64: adding the turn back to the rounded
+	// lower endpoint does not recover the start angle, so the check must also be able
+	// to reconstruct the lower endpoint from the higher one.
+	a := float32(math.Pi / 5)
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, a, a-2*math.Pi, vector.CounterClockwise)
+
+	got := p.Bounds()
+	inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+	outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+	if !inner.In(got) || !got.In(outer) {
+		t.Errorf("bounds: got: %v, want: a rectangle between %v and %v", got, inner, outer)
+	}
+}
+
 // Issue #3330
 func TestFillPathSubImage(t *testing.T) {
 	dst := ebiten.NewImage(16, 16)

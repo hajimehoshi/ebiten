@@ -609,8 +609,12 @@ func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 
 // isFullCircleSweep reports whether the sweep from startAngle to endAngle is a positive multiple
 // of 2π. The check is exact in float32: the larger of the two angles must be exactly the
-// float32 value obtained by moving a whole number of full turns from the smaller angle.
-// A tolerance in angle units would not work here: at large angles, one float32 step can be
+// float32 value obtained by moving a whole number of full turns from the smaller angle,
+// or the smaller angle must be exactly the value obtained by moving that many turns back
+// from the larger angle. The second direction matters: a caller may build the lower angle
+// by subtracting the turn (e.g. a-2π), in which case adding the turn back to the rounded
+// lower endpoint does not recover the higher angle, but subtracting it from the higher
+// one does. A tolerance in angle units would not work here: at large angles, one float32 step can be
 // bigger than the remainder of a partial sweep (e.g. 1_000_006.375 is one float32 step away
 // from the full-turn endpoint 1_000_006.3125), so a tolerance would turn partial arcs into
 // full circles. Comparing from the smaller angle matters: whichever angle is larger is the
@@ -629,7 +633,9 @@ func isFullCircleSweep(startAngle, endAngle float32) bool {
 	}
 	expected64 := float32(float64(lo) + n*2*math.Pi)
 	expected32 := lo + float32(n*2*math.Pi)
-	return hi == expected64 || hi == expected32
+	expectedLo64 := float32(float64(hi) - n*2*math.Pi)
+	expectedLo32 := hi - float32(n*2*math.Pi)
+	return hi == expected64 || hi == expected32 || lo == expectedLo64 || lo == expectedLo32
 }
 
 func (p *Path) addArc(x, y, radius float64, startAngle, endAngle float32, dir Direction) {
