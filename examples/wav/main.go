@@ -38,7 +38,7 @@ const (
 )
 
 var (
-	flagBitsPerSample = flag.Int("bits", 16, "bits per sample")
+	flagBitsPerSample = flag.Int("bits", 16, "bits per sample (8 or 16)")
 )
 
 type Game struct {
