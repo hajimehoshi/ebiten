@@ -12,38 +12,36 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package imagebridge
+package imagebridge_test
 
 import (
 	"runtime"
 	"testing"
+
+	"github.com/hajimehoshi/ebiten/v2/internal/imagebridge"
 )
 
 func TestGetBeforeSet(t *testing.T) {
-	saved := theBridge
-	defer func() { theBridge = saved }()
-	theBridge = nil
+	t.Cleanup(imagebridge.ResetBridgeForTesting())
 	defer func() {
 		if got := recover(); got != "imagebridge: Get is called before Set" {
 			t.Errorf("panic=%v, want Get-before-Set diagnostic", got)
 		}
 	}()
-	Get[int]()
+	imagebridge.Get[int]()
 }
 
 func TestGet(t *testing.T) {
-	saved := theBridge
-	defer func() { theBridge = saved }()
-	Set(Bridge[int]{OriginalImage: func(i int) int { return i + 1 }})
-	if got := Get[int]().OriginalImage(2); got != 3 {
+	t.Cleanup(imagebridge.ResetBridgeForTesting())
+	imagebridge.Set(imagebridge.Bridge[int]{OriginalImage: func(i int) int { return i + 1 }})
+	if got := imagebridge.Get[int]().OriginalImage(2); got != 3 {
 		t.Errorf("bridge callback=%d,want 3", got)
 	}
 }
 
 func TestGetWrongImageType(t *testing.T) {
-	saved := theBridge
-	defer func() { theBridge = saved }()
-	Set(Bridge[int]{})
+	t.Cleanup(imagebridge.ResetBridgeForTesting())
+	imagebridge.Set(imagebridge.Bridge[int]{})
 	defer func() {
 		if got := recover(); got == nil {
 			t.Error("Get with a different image type did not panic")
@@ -51,5 +49,5 @@ func TestGetWrongImageType(t *testing.T) {
 			t.Errorf("panic type=%T,want *runtime.TypeAssertionError", got)
 		}
 	}()
-	Get[string]()
+	imagebridge.Get[string]()
 }
