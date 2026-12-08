@@ -608,34 +608,41 @@ func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 }
 
 // isFullCircleSweep reports whether the sweep from startAngle to endAngle is a positive multiple
-// of 2π. The check is exact in float32: the larger of the two angles must be exactly the
-// float32 value obtained by moving a whole number of full turns from the smaller angle,
-// or the smaller angle must be exactly the value obtained by moving that many turns back
-// from the larger angle. The second direction matters: a caller may build the lower angle
-// by subtracting the turn (e.g. a-2π), in which case adding the turn back to the rounded
-// lower endpoint does not recover the higher angle, but subtracting it from the higher
-// one does. A tolerance in angle units would not work here: at large angles, one float32 step can be
-// bigger than the remainder of a partial sweep (e.g. 1_000_006.375 is one float32 step away
-// from the full-turn endpoint 1_000_006.3125), so a tolerance would turn partial arcs into
-// full circles. Comparing from the smaller angle matters: whichever angle is larger is the
-// one built by adding the sweep, so it is the one to compare against the full-turn endpoint.
-// The endpoint is computed both in float64 and in float32 arithmetic, since a caller may
-// construct the end angle either way (e.g. float32(a+2*math.Pi) vs a+2*math.Pi in float32),
-// and the two can differ by one float32 step. The direction does not matter for this check:
-// a full turn is a full circle in either direction, and dir only controls traversal in
-// addArcOrCircle.
+// of 2π. The two angles are float32, so a caller that builds the end angle from the start angle
+// (e.g. start+2π) loses information twice: each endpoint is rounded to float32 independently,
+// and the turn itself may be rounded to float32 before it is added or subtracted. An exact
+// reconstruction therefore misses genuine full turns: for example, with
+// const start = 340 * math.Pi / 180, the float32 values of start and start+2π differ from 2π
+// by about 6.5e-07, and neither endpoint can be reconstructed from the other by adding or
+// subtracting a turn. Instead, the sweep is a full circle when its remainder from a whole
+// number of turns is no larger than the rounding error the two endpoints could carry: half a
+// float32 step for each endpoint, plus the rounding error of the float32 turn constant
+// float32(n·2π) itself. That bound is what separates the cases: the 340° remainder (6.5e-07)
+// is inside its bound (~9e-07), while the partial arc at large angles (1_000_006.375, remainder
+// 0.092) is outside its bound (0.0625) and stays a partial arc. The price of this check is
+// that a partial sweep within the rounding error of a full turn is indistinguishable from a
+// full turn and is treated as one; at ordinary angles that is under a microradian, and at very
+// large angles the float32 grid is too coarse to tell them apart. The direction does not matter
+// for this check: a full turn is a full circle in either direction, and dir only controls
+// traversal in addArcOrCircle.
 func isFullCircleSweep(startAngle, endAngle float32) bool {
 	lo := min(startAngle, endAngle)
 	hi := max(startAngle, endAngle)
-	n := math.Round((float64(hi) - float64(lo)) / (2 * math.Pi))
+	sweep := float64(hi) - float64(lo)
+	n := math.Round(sweep / (2 * math.Pi))
 	if n < 1 {
 		return false
 	}
-	expected64 := float32(float64(lo) + n*2*math.Pi)
-	expected32 := lo + float32(n*2*math.Pi)
-	expectedLo64 := float32(float64(hi) - n*2*math.Pi)
-	expectedLo32 := hi - float32(n*2*math.Pi)
-	return hi == expected64 || hi == expected32 || lo == expectedLo64 || lo == expectedLo32
+	remainder := math.Abs(sweep - n*2*math.Pi)
+	bound := (float32Step(lo)+float32Step(hi))/2 + math.Abs(float64(float32(n*2*math.Pi))-n*2*math.Pi)
+	return remainder <= bound
+}
+
+// float32Step returns the spacing between adjacent float32 values around x.
+func float32Step(x float32) float64 {
+	up := math.Abs(float64(math.Nextafter32(x, math.MaxFloat32) - x))
+	down := math.Abs(float64(math.Nextafter32(x, -math.MaxFloat32) - x))
+	return max(up, down)
 }
 
 func (p *Path) addArc(x, y, radius float64, startAngle, endAngle float32, dir Direction) {

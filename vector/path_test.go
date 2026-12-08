@@ -586,6 +586,32 @@ func TestArcFullCircleCounterClockwiseSubtractedTurn(t *testing.T) {
 	}
 }
 
+func TestArcFullCircleUntypedConstants340Degrees(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A full turn starting at 340° must be a full circle even when both angles are untyped
+	// constants. Go rounds the start and end angles independently to float32 at the call, so
+	// neither rounded endpoint can be reconstructed from the other by adding or subtracting
+	// a turn, and an exact endpoint check misses this pair. Reproduced by Hajime Hoshi on
+	// PR #4097: Arc(100, 100, 50, start, start+2*math.Pi, Clockwise) with
+	// start = 340 * math.Pi / 180 gave Bounds (146,82)-(147,83) instead of a full circle.
+	const start = 340 * math.Pi / 180
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, start, start+2*math.Pi, vector.Clockwise)
+
+	got := p.Bounds()
+	inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+	outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+	if !inner.In(got) || !got.In(outer) {
+		t.Errorf("bounds: got: %v, want: a rectangle between %v and %v", got, inner, outer)
+	}
+}
+
 // Issue #3330
 func TestFillPathSubImage(t *testing.T) {
 	dst := ebiten.NewImage(16, 16)
