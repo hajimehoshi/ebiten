@@ -235,12 +235,7 @@ func (c *context) updateFrameImpl(graphicsDriver graphicsdriver.Graphics, update
 		if err := hook.RunBeforeUpdateHooksWithVMGuestInfo(false); err != nil {
 			return false, err
 		}
-		if err := c.game.Update(); err != nil {
-			return false, err
-		}
-
-		// Catch the error that happened in Update, e.g. at a pixel read-back.
-		if err := ui.error(); err != nil {
+		if err := c.updateGame(ui); err != nil {
 			return false, err
 		}
 
@@ -259,6 +254,29 @@ func (c *context) updateFrameImpl(graphicsDriver graphicsdriver.Graphics, update
 
 	// Draw the game.
 	return c.drawGame(graphicsDriver, ui, forceDraw)
+}
+
+// updateGame calls the game's Update and returns the error that ends the game, if any.
+func (c *context) updateGame(ui *UserInterface) error {
+	updateErr := c.game.Update()
+
+	// Catch the error that happened in Update, e.g. at a pixel read-back.
+	err := ui.error()
+	switch {
+	case err == nil:
+		return updateErr
+	case updateErr == nil, errors.Is(updateErr, RegularTermination):
+		// An error joined with RegularTermination would still be treated as a regular termination.
+		return err
+	case errors.Is(updateErr, err):
+		// Update can return the caught error itself, e.g. the error of a failed pixel read-back.
+		return updateErr
+	case errors.Is(err, updateErr):
+		// Update can return one of the caught errors.
+		return err
+	default:
+		return errors.Join(updateErr, err)
+	}
 }
 
 // readInputStateForTick takes the input snapshot for the tick that is about to run.

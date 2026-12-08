@@ -842,10 +842,7 @@ func (c *context) updateTickForVMGuest(graphicsDriver graphicsdriver.Graphics, o
 	if err := hook.RunBeforeUpdateHooksWithVMGuestInfo(true); err != nil {
 		return err
 	}
-	if err := c.game.Update(); err != nil {
-		return err
-	}
-	if err := ui.error(); err != nil {
+	if err := c.updateGame(ui); err != nil {
 		return err
 	}
 	ui.incrementTick()
