@@ -1645,7 +1645,7 @@ func (u *glfwBackend) updateIconIfNeeded() error {
 	}
 
 	// Catch a possible error of the graphics driver at 'At' (#2647).
-	// Package ebiten reports other errors at 'At' at the next Update.
+	// Package ebiten reports other errors at 'At' when the frame is drawn.
 	if err := u.error(); err != nil {
 		return err
 	}

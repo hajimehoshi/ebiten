@@ -91,7 +91,7 @@ func readPixelsError() error {
 	return nil
 }
 
-// setReadPixelsError records err at a synchronous pixel read, which ends the game at the next Update.
+// setReadPixelsError records err at a synchronous pixel read, which ends the game.
 func setReadPixelsError(err error) {
 	if panicOnErrorOnReadingPixels {
 		panic(err)

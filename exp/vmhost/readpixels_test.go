@@ -23,6 +23,8 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -89,6 +91,108 @@ func TestReadPixelsIsServedWhileWaitingForTheTick(t *testing.T) {
 		}
 	case <-time.After(budget):
 		t.Fatalf("WaitTicks did not return within %v: the guest's read-back was never served", budget)
+	}
+}
+
+func TestReadPixelsErrorInFrame(t *testing.T) {
+	skipIfVMUnsupported(t)
+
+	guestBin := buildGuest(t, "./testdata/readpixels", activateByEnv)
+	for _, readIn := range []string{"draw", "drawfinalscreen"} {
+		t.Run(readIn, func(t *testing.T) {
+			ln, endpoint := newGuestListener(t, "unix")
+
+			cmd := exec.Command(guestBin, "-readin="+readIn)
+			cmd.Env = append(os.Environ(), "EBITENGINE_VM_ENDPOINT="+endpoint)
+			cmd.Stderr = os.Stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatalf("starting the guest failed: %v", err)
+			}
+			t.Cleanup(func() {
+				if err := cmd.Wait(); err != nil {
+					t.Errorf("waiting for the guest failed: %v", err)
+				}
+			})
+
+			conn, err := ln.Accept()
+			if err != nil {
+				t.Fatalf("accepting the guest failed: %v", err)
+			}
+			t.Cleanup(func() {
+				if err := conn.Close(); err != nil {
+					t.Errorf("closing the connection failed: %v", err)
+				}
+			})
+			if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := vmprotocol.PerformHandshake(conn, true); err != nil {
+				t.Fatal(err)
+			}
+			enc := vmprotocol.NewEncoder(conn)
+			dec := vmprotocol.NewDecoder(conn)
+			send := func(msg *vmprotocol.HostMessage) {
+				t.Helper()
+				if err := enc.EncodeHostMessage(msg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// run runs one operation, failing every pixel read-back, and returns its concluding message.
+			run := func(op *vmprotocol.HostMessage) vmprotocol.GuestMessage {
+				t.Helper()
+				send(op)
+				for {
+					var msg vmprotocol.GuestMessage
+					if err := dec.DecodeGuestMessage(&msg); err != nil {
+						t.Fatal(err)
+					}
+					switch msg.Kind {
+					case vmprotocol.GuestMessageKindQueryMaxImageSize:
+						send(&vmprotocol.HostMessage{
+							Kind:         vmprotocol.HostMessageKindAnswerMaxImageSize,
+							MaxImageSize: 4096,
+						})
+					case vmprotocol.GuestMessageKindQueryDeviceScaleFactor:
+						send(&vmprotocol.HostMessage{
+							Kind:        vmprotocol.HostMessageKindAnswerDeviceScaleFactor,
+							ScaleFactor: 1,
+						})
+					case vmprotocol.GuestMessageKindQueryColorSpace:
+						send(&vmprotocol.HostMessage{
+							Kind: vmprotocol.HostMessageKindAnswerColorSpace,
+						})
+					case vmprotocol.GuestMessageKindQueryReadPixelsAsync:
+						send(&vmprotocol.HostMessage{
+							Kind: vmprotocol.HostMessageKindAnswerReadPixelsAsync,
+							Err:  "read-back failed",
+						})
+					case vmprotocol.GuestMessageKindDone:
+						return msg
+					}
+				}
+			}
+
+			if done := run(&vmprotocol.HostMessage{
+				Kind:          vmprotocol.HostMessageKindSetOutsideSize,
+				OutsideWidth:  16,
+				OutsideHeight: 16,
+				ScreenWidth:   16,
+				ScreenHeight:  16,
+			}); done.Err != "" {
+				t.Fatalf("setting the outside size failed: %s", done.Err)
+			}
+			if done := run(&vmprotocol.HostMessage{
+				Kind: vmprotocol.HostMessageKindAdvanceTick,
+			}); done.Err != "" {
+				t.Fatalf("advancing the tick failed: %s", done.Err)
+			}
+			if done := run(&vmprotocol.HostMessage{
+				Kind: vmprotocol.HostMessageKindAdvanceFrame,
+			}); done.Err == "" {
+				t.Error("the frame with a failed read-back ended without an error")
+			}
+		})
 	}
 }
 

@@ -52,7 +52,7 @@ type Game interface {
 	// opaque black instead.
 	ClearScreen(opaque bool)
 
-	DrawFinalScreen(scale, offsetX, offsetY float64)
+	DrawFinalScreen(scale, offsetX, offsetY float64) error
 
 	// HasCustomFinalScreenDrawer reports whether the game draws the final screen with its own drawer.
 	HasCustomFinalScreenDrawer() bool
@@ -439,7 +439,9 @@ func (c *context) drawGame(graphicsDriver graphicsdriver.Graphics, ui *UserInter
 		c.game.ClearScreen(!c.screenTransparent)
 	}
 
-	c.game.DrawFinalScreen(c.screenScaleAndOffsets())
+	if err := c.game.DrawFinalScreen(c.screenScaleAndOffsets()); err != nil {
+		return false, err
+	}
 
 	return true, nil
 }
