@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"image"
 	"sync"
-	"sync/atomic"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/atlas"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphics"
@@ -76,34 +75,15 @@ func (b *bufferedImage) Deallocate() {
 	b.cache.deallocate()
 }
 
-// theReadPixelsError is the first error at a synchronous pixel read.
-var theReadPixelsError atomic.Pointer[error]
-
 // panicOnErrorOnReadingPixels indicates whether an error at a synchronous pixel read panics.
 // This value is set only in tests.
 var panicOnErrorOnReadingPixels bool
-
-// readPixelsError returns the first error at a synchronous pixel read, if any.
-func readPixelsError() error {
-	if err := theReadPixelsError.Load(); err != nil {
-		return *err
-	}
-	return nil
-}
-
-// setReadPixelsError records err at a synchronous pixel read, which ends the game.
-func setReadPixelsError(err error) {
-	if panicOnErrorOnReadingPixels {
-		panic(err)
-	}
-	theReadPixelsError.CompareAndSwap(nil, &err)
-}
 
 // ReadPixels reads the pixels in region into pixels, from the cache when possible.
 // An error is reported as the error of the game.
 func (b *bufferedImage) ReadPixels(pixels []byte, region image.Rectangle) {
 	// Check the error existence and avoid unnecessary calls.
-	if readPixelsError() != nil {
+	if ui.Get().HasError() {
 		return
 	}
 	if !isRunGameStarted() {
@@ -133,7 +113,10 @@ func (b *bufferedImage) finishReadPixels(load *tilesLoad, pixels []byte, region 
 		err := r.Wait()
 		// The loaded pixels are still what the image holds, and a game must survive going to the background.
 		if err != nil && !errors.Is(err, graphicsdriver.ErrGPUNotPermitted) {
-			setReadPixelsError(err)
+			if panicOnErrorOnReadingPixels {
+				panic(err)
+			}
+			ui.Get().SetReadPixelsError(err)
 			return
 		}
 	}

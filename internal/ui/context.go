@@ -52,7 +52,7 @@ type Game interface {
 	// opaque black instead.
 	ClearScreen(opaque bool)
 
-	DrawFinalScreen(scale, offsetX, offsetY float64) error
+	DrawFinalScreen(scale, offsetX, offsetY float64)
 
 	// HasCustomFinalScreenDrawer reports whether the game draws the final screen with its own drawer.
 	HasCustomFinalScreenDrawer() bool
@@ -258,24 +258,34 @@ func (c *context) updateFrameImpl(graphicsDriver graphicsdriver.Graphics, update
 
 // updateGame calls the game's Update and returns the error that ends the game, if any.
 func (c *context) updateGame(ui *UserInterface) error {
+	// An error recorded outside Update, e.g. at a pixel read-back on another goroutine, ends the game before Update.
+	if err := ui.error(); err != nil {
+		return err
+	}
+
 	updateErr := c.game.Update()
 
 	// Catch the error that happened in Update, e.g. at a pixel read-back.
-	err := ui.error()
+	return endingError(updateErr, ui.error())
+}
+
+// endingError returns the error that ends the game, from the error returned by the game and the error
+// recorded during the call.
+func endingError(returned, recorded error) error {
 	switch {
-	case err == nil:
-		return updateErr
-	case updateErr == nil, errors.Is(updateErr, RegularTermination):
+	case recorded == nil:
+		return returned
+	case returned == nil, errors.Is(returned, RegularTermination):
 		// An error joined with RegularTermination would still be treated as a regular termination.
-		return err
-	case errors.Is(updateErr, err):
-		// Update can return the caught error itself, e.g. the error of a failed pixel read-back.
-		return updateErr
-	case errors.Is(err, updateErr):
-		// Update can return one of the caught errors.
-		return err
+		return recorded
+	case errors.Is(returned, recorded):
+		// The game can return the recorded error itself, e.g. the error of a failed pixel read-back.
+		return returned
+	case errors.Is(recorded, returned):
+		// The game can return one of the recorded errors.
+		return recorded
 	default:
-		return errors.Join(updateErr, err)
+		return errors.Join(returned, recorded)
 	}
 }
 
@@ -412,7 +422,10 @@ func (c *context) drawGame(graphicsDriver graphicsdriver.Graphics, ui *UserInter
 		c.game.ClearOffscreen()
 	}
 
-	if err := c.game.DrawOffscreen(); err != nil {
+	drawErr := c.game.DrawOffscreen()
+
+	// A failed pixel read in Draw ends the game without presenting the frame.
+	if err := endingError(drawErr, ui.error()); err != nil {
 		return false, err
 	}
 
@@ -457,7 +470,10 @@ func (c *context) drawGame(graphicsDriver graphicsdriver.Graphics, ui *UserInter
 		c.game.ClearScreen(!c.screenTransparent)
 	}
 
-	if err := c.game.DrawFinalScreen(c.screenScaleAndOffsets()); err != nil {
+	c.game.DrawFinalScreen(c.screenScaleAndOffsets())
+
+	// A failed pixel read in the game's DrawFinalScreen ends the game without presenting the frame.
+	if err := ui.error(); err != nil {
 		return false, err
 	}
 

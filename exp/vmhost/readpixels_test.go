@@ -94,15 +94,35 @@ func TestReadPixelsIsServedWhileWaitingForTheTick(t *testing.T) {
 	}
 }
 
-func TestReadPixelsErrorInFrame(t *testing.T) {
+func TestReadPixelsError(t *testing.T) {
 	skipIfVMUnsupported(t)
 
 	guestBin := buildGuest(t, "./testdata/readpixels", activateByEnv)
-	for _, readIn := range []string{"draw", "drawfinalscreen"} {
-		t.Run(readIn, func(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		failingOp vmprotocol.HostMessageKind
+	}{
+		{
+			name:      "update with termination",
+			args:      []string{"-terminate"},
+			failingOp: vmprotocol.HostMessageKindAdvanceTick,
+		},
+		{
+			name:      "draw",
+			args:      []string{"-readin=draw"},
+			failingOp: vmprotocol.HostMessageKindAdvanceFrame,
+		},
+		{
+			name:      "drawfinalscreen",
+			args:      []string{"-readin=drawfinalscreen"},
+			failingOp: vmprotocol.HostMessageKindAdvanceFrame,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ln, endpoint := newGuestListener(t, "unix")
 
-			cmd := exec.Command(guestBin, "-readin="+readIn)
+			cmd := exec.Command(guestBin, tc.args...)
 			cmd.Env = append(os.Environ(), "EBITENGINE_VM_ENDPOINT="+endpoint)
 			cmd.Stderr = os.Stderr
 			if err := cmd.Start(); err != nil {
@@ -182,15 +202,22 @@ func TestReadPixelsErrorInFrame(t *testing.T) {
 			}); done.Err != "" {
 				t.Fatalf("setting the outside size failed: %s", done.Err)
 			}
-			if done := run(&vmprotocol.HostMessage{
-				Kind: vmprotocol.HostMessageKindAdvanceTick,
-			}); done.Err != "" {
-				t.Fatalf("advancing the tick failed: %s", done.Err)
-			}
-			if done := run(&vmprotocol.HostMessage{
-				Kind: vmprotocol.HostMessageKindAdvanceFrame,
-			}); done.Err == "" {
-				t.Error("the frame with a failed read-back ended without an error")
+			for _, op := range []vmprotocol.HostMessageKind{
+				vmprotocol.HostMessageKindAdvanceTick,
+				vmprotocol.HostMessageKindAdvanceFrame,
+			} {
+				done := run(&vmprotocol.HostMessage{
+					Kind: op,
+				})
+				if op == tc.failingOp {
+					if done.Err == "" {
+						t.Errorf("the operation %d with a failed read-back ended without an error (Terminated = %t)", op, done.Terminated)
+					}
+					return
+				}
+				if done.Err != "" {
+					t.Fatalf("the operation %d failed: %s", op, done.Err)
+				}
 			}
 		})
 	}

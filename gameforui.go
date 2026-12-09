@@ -109,15 +109,7 @@ func (g *gameForUI) UpdateInputState(fn func(*ui.InputState)) {
 }
 
 func (g *gameForUI) Update() error {
-	// A synchronous pixel read cannot return its error, so the error ends the game here, including
-	// one in this Update.
-	if err := readPixelsError(); err != nil {
-		return err
-	}
 	if err := g.game.Update(); err != nil {
-		return err
-	}
-	if err := readPixelsError(); err != nil {
 		return err
 	}
 	if err := g.imageDumper.update(); err != nil {
@@ -135,10 +127,6 @@ func (g *gameForUI) ClearOffscreen() {
 
 func (g *gameForUI) DrawOffscreen() error {
 	g.game.Draw(g.offscreen)
-	// A failed pixel read ends the game without presenting the frame.
-	if err := readPixelsError(); err != nil {
-		return err
-	}
 	if !g.offscreen.isDisposed() {
 		// Apply the pending pixel writes, so that the ui package detects the modification by Draw.
 		g.offscreen.image.writeBackPixelsIfNeeded()
@@ -160,19 +148,17 @@ func (g *gameForUI) ClearScreen(opaque bool) {
 	g.screen.image.Fill(0, 0, 0, a, g.screen.adjustedBounds())
 }
 
-func (g *gameForUI) DrawFinalScreen(scale, offsetX, offsetY float64) error {
+func (g *gameForUI) DrawFinalScreen(scale, offsetX, offsetY float64) {
 	var geoM GeoM
 	geoM.Scale(scale, scale)
 	geoM.Translate(offsetX, offsetY)
 
 	if d, ok := g.game.(FinalScreenDrawer); ok {
 		d.DrawFinalScreen(g.screen, g.offscreen, geoM)
-		// A failed pixel read in the game's DrawFinalScreen ends the game without presenting the frame.
-		return readPixelsError()
+		return
 	}
 
 	DefaultDrawFinalScreen(g.screen, g.offscreen, geoM)
-	return nil
 }
 
 func (g *gameForUI) HasCustomFinalScreenDrawer() bool {

@@ -20,7 +20,8 @@
 // bytes it read, so a correct round-trip is observable in the rendered screen: the screen color
 // equals the fill color only if the guest received the host's pixels.
 //
-// The -readin flag moves the fill and the read-back from Update to Draw or DrawFinalScreen.
+// The -readin flag moves the fill and the read-back from Update to Draw or DrawFinalScreen. The
+// -terminate flag terminates the game in the first Update.
 //
 // It is launched by a host; see vmhost's ReadPixels test.
 package main
@@ -38,6 +39,8 @@ import (
 var fillColor = color.RGBA{R: 0x12, G: 0x34, B: 0x56, A: 0xff}
 
 var readIn = flag.String("readin", "update", "the function reading the pixels: update, draw, or drawfinalscreen")
+
+var terminate = flag.Bool("terminate", false, "terminate the game in the first Update")
 
 type game struct {
 	offscreen *ebiten.Image
@@ -61,6 +64,9 @@ func (g *game) read() {
 func (g *game) Update() error {
 	if *readIn == "update" {
 		g.read()
+	}
+	if *terminate {
+		return ebiten.Termination
 	}
 	return nil
 }
