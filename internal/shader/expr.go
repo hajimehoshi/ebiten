@@ -173,8 +173,9 @@ func exprHasUserCall(e shaderir.Expr) bool {
 
 // lowerIntBinaryOp returns an expression for the integer operation x op y, where x and y have the integer types
 // xt and yt, and the statements that must precede the expression. op must be one of Div, ModOp, LeftShift and
-// RightShift. A constant shift count is validated at pos with the error's operator tok, and ok is false when it
-// is invalid.
+// RightShift. yt is a scalar int, or the same vector type as xt, or xt is a scalar int and yt is a vector (int /
+// ivecN). A constant shift count is validated at pos with the error's operator tok, and ok is false when it is
+// invalid.
 //
 // The shading languages leave the result undefined when a shift count is negative or intBitSize or more, and
 // when a divisor is zero, and the backends disagree on the results (#3791). Give the operations Go's results
@@ -213,22 +214,27 @@ func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.
 	}
 
 	// Each component of y needs its own condition, and only Metal allows a vector condition in a selection.
-	// Apply the operation component-wise, evaluating x only once as well. xt is the same type as yt.
+	// Apply the operation component-wise, evaluating x only once as well. x is a vector of the same type as y,
+	// or a scalar int that every component shares (int / ivecN).
 	x, ss = cs.temporary(block, x, xt)
 	stmts = append(stmts, ss...)
-	es := []shaderir.Expr{{Type: shaderir.BuiltinFuncExpr, BuiltinFunc: intVectorConstructor(&xt)}}
+	es := []shaderir.Expr{{Type: shaderir.BuiltinFuncExpr, BuiltinFunc: intVectorConstructor(&yt)}}
 	intT := shaderir.Type{Main: shaderir.Int}
 	for i := range yt.VectorElementCount() {
-		es = append(es, definedIntBinaryExpr(op, intComponentExpr(x, i), &intT, intComponentExpr(y, i)))
+		xi := x
+		if xt.IsIntVector() {
+			xi = intComponentExpr(x, i)
+		}
+		es = append(es, definedIntBinaryExpr(op, xi, &intT, intComponentExpr(y, i)))
 	}
 	return shaderir.Expr{Type: shaderir.Call, Exprs: es}, stmts, true
 }
 
 // temporary returns an expression for the value of the expression e of type t, along with the assignment
-// statement that stores the value. A local variable is already stored, so it is returned as is with no
-// statement.
+// statement that stores the value. A local variable or a constant needs no evaluation, so it is returned as is
+// with no statement.
 func (cs *compileState) temporary(block *block, e shaderir.Expr, t shaderir.Type) (shaderir.Expr, []shaderir.Stmt) {
-	if e.Type == shaderir.LocalVariable {
+	if e.Type == shaderir.LocalVariable || e.Const != nil {
 		return e, nil
 	}
 	idx := block.totalLocalVariableCount()
@@ -404,7 +410,7 @@ func (cs *compileState) parseExpr(block *block, fname string, expr ast.Expr, mar
 			(op2 == shaderir.Div && (t.Main == shaderir.Int || t.IsIntVector())) {
 			var ss []shaderir.Stmt
 			var ok bool
-			expr, ss, ok = cs.lowerIntBinaryOp(block, e.Pos(), e.Op, op2, lhs[0], t, rhs[0], rhst)
+			expr, ss, ok = cs.lowerIntBinaryOp(block, e.Pos(), e.Op, op2, lhs[0], lhst, rhs[0], rhst)
 			if !ok {
 				return nil, nil, nil, false
 			}

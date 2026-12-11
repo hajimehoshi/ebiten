@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/graphics"
+	"github.com/hajimehoshi/ebiten/v2/internal/shaderir"
 	"github.com/hajimehoshi/ebiten/v2/internal/shaderir/glsl"
 	"github.com/hajimehoshi/ebiten/v2/internal/shaderir/hlsl"
 	"github.com/hajimehoshi/ebiten/v2/internal/shaderir/msl"
@@ -58,7 +59,7 @@ type backendOutput struct {
 	shader string
 }
 
-func compileShaderBackends(t *testing.T, src string) []backendOutput {
+func compileShaderBackends(t *testing.T, src string) (*shaderir.Program, []backendOutput) {
 	t.Helper()
 	s, err := graphics.CompileShader([]byte(src))
 	if err != nil {
@@ -66,11 +67,46 @@ func compileShaderBackends(t *testing.T, src string) []backendOutput {
 	}
 	_, fs := glsl.Compile(s, glsl.GLSLVersionDefault, -1)
 	_, ps, _, _ := hlsl.Compile(s)
-	return []backendOutput{
+	return s, []backendOutput{
 		{"GLSL", fs},
 		{"HLSL", ps},
 		{"Metal", msl.Compile(s)},
 	}
+}
+
+// scalarIntSwizzles returns the component accesses on scalar int variables in the entry points of p, e.g.
+// "(l4).x" where l4 is an int. Such an access is a compile error in every shading language, and the front end
+// never produces one from a source program, so a lowered expression must not contain one either.
+func scalarIntSwizzles(p *shaderir.Program) []string {
+	var found []string
+	var visitBlock func(topBlock, block *shaderir.Block)
+	var visitExpr func(topBlock, block *shaderir.Block, e shaderir.Expr)
+	visitExpr = func(topBlock, block *shaderir.Block, e shaderir.Expr) {
+		if e.Type == shaderir.FieldSelector && len(e.Exprs) == 2 && e.Exprs[0].Type == shaderir.LocalVariable &&
+			p.LocalVariableType(topBlock, block, e.Exprs[0].Index).Main == shaderir.Int {
+			found = append(found, fmt.Sprintf("(l%d).%s", e.Exprs[0].Index, e.Exprs[1].Swizzling))
+		}
+		for _, sub := range e.Exprs {
+			visitExpr(topBlock, block, sub)
+		}
+	}
+	visitBlock = func(topBlock, block *shaderir.Block) {
+		for i := range block.Stmts {
+			s := &block.Stmts[i]
+			for _, e := range s.Exprs {
+				visitExpr(topBlock, block, e)
+			}
+			for _, b := range s.Blocks {
+				visitBlock(topBlock, b)
+			}
+		}
+	}
+	for _, topBlock := range []*shaderir.Block{p.VertexFunc.Block, p.FragmentFunc.Block} {
+		if topBlock != nil {
+			visitBlock(topBlock, topBlock)
+		}
+	}
+	return found
 }
 
 // TestCompileOutOfRangeShiftCount checks that the front end does not hand a shift by a count of 32 or
@@ -112,7 +148,8 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	%s
 	return vec4(float(r))
 }`, c.body)
-			for _, o := range compileShaderBackends(t, src) {
+			_, outputs := compileShaderBackends(t, src)
+			for _, o := range outputs {
 				if lines := outOfRangeShiftLines(o.shader); len(lines) > 0 {
 					t.Errorf("%s must not contain a shift by a count of 32 or more or by an unclamped uniform, but got:\n%s", o.name, strings.Join(lines, "\n"))
 				}
@@ -136,6 +173,12 @@ func TestCompileRuntimeIntDivMod(t *testing.T) {
 		{"ivec2 % uniform", "v := ivec2(x); w := v % N; r := w.y"},
 		{"ivec2 / ivec2 uniform", "v := ivec2(x); w := v / ivec2(N); r := w.x"},
 		{"ivec2 % ivec2 uniform", "v := ivec2(x); w := v % ivec2(N); r := w.y"},
+		// Only a division allows a scalar dividend with a vector divisor.
+		{"int / ivec2", "v := ivec2(x, x+1); w := x / v; r := w.x"},
+		{"int / ivec2 expression", "w := x / ivec2(x, x+1); r := w.y"},
+		{"constant / ivec2", "v := ivec2(x, x+1); w := 7 / v; r := w.x"},
+		{"uniform / ivec2", "v := ivec2(x, x+1); w := N / v; r := w.y"},
+		{"function call / ivec2", "v := ivec2(x, x+1); w := f() / v; r := w.x"},
 	}
 	for _, c := range intCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -145,12 +188,21 @@ package main
 
 var N int
 
+func f() int {
+	return 7
+}
+
 func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	x := int(src0Pos.x)
 	%s
 	return vec4(float(r))
 }`, c.body)
-			for _, o := range compileShaderBackends(t, src) {
+			p, outputs := compileShaderBackends(t, src)
+			// A scalar int divided by a vector shares the dividend between the components.
+			if found := scalarIntSwizzles(p); len(found) > 0 {
+				t.Errorf("the IR must not access a component of a scalar int, but got %v", found)
+			}
+			for _, o := range outputs {
 				if !strings.Contains(o.shader, "== (0)") {
 					t.Errorf("%s must guard integer division/remainder against zero, but got:\n%s", o.name, o.shader)
 				}
@@ -168,7 +220,8 @@ var F float
 func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	return vec4(src0Pos.x / F)
 }`
-		for _, o := range compileShaderBackends(t, src) {
+		_, outputs := compileShaderBackends(t, src)
+		for _, o := range outputs {
 			if strings.Contains(o.shader, "== (0)") {
 				t.Errorf("%s must not guard float division, but got:\n%s", o.name, o.shader)
 			}
@@ -191,7 +244,8 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	r := f() << 40
 	return vec4(float(r))
 }`
-	for _, o := range compileShaderBackends(t, src) {
+	_, outputs := compileShaderBackends(t, src)
+	for _, o := range outputs {
 		if !strings.Contains(o.shader, "F0(") {
 			t.Errorf("%s must still call F0() when shifting by >= 32, but got:\n%s", o.name, o.shader)
 		}

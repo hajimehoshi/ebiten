@@ -33,11 +33,13 @@ func divMod(x int, y int, v ivec2, w ivec2) (int, ivec2) {
 	b += v % y
 	c := v / w
 	c += v % w
+	d := x / w
+	d += 7 / w
 	x /= y
 	x %= y
 	v /= y
 	v %= w
-	return a + x, b + c + v
+	return a + x, b + c + d + v
 }
 
 func results(x int, v ivec2, w ivec2) (int, ivec2) {
@@ -47,7 +49,8 @@ func results(x int, v ivec2, w ivec2) (int, ivec2) {
 	g := (x << N) + (x >> N)
 	h := x / N
 	h += x % N
-	return a + c + e + g + h, b + d + f
+	k := x / ivec2(N, N+1)
+	return a + c + e + g + h, b + d + f + k
 }
 
 func Vertex(dstPos vec2, src0Pos vec2, color vec4) (vec4, vec2, vec4) {
