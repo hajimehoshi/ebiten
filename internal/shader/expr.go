@@ -75,6 +75,177 @@ func (cs *compileState) shiftCount(pos token.Pos, op token.Token, c gconstant.Va
 	return uint(shift), true
 }
 
+// intBitSize is the number of bits in an int, which is the same in Go and the shading languages.
+const intBitSize = 32
+
+// intVectorConstructor returns the built-in function that constructs a vector of the integer vector type t.
+func intVectorConstructor(t *shaderir.Type) shaderir.BuiltinFunc {
+	switch t.Main {
+	case shaderir.IVec2:
+		return shaderir.IVec2F
+	case shaderir.IVec3:
+		return shaderir.IVec3F
+	case shaderir.IVec4:
+		return shaderir.IVec4F
+	}
+	panic("shader: the type must be an integer vector type")
+}
+
+// intConstExpr returns an expression for the int constant n.
+func intConstExpr(n int64) shaderir.Expr {
+	return shaderir.Expr{Type: shaderir.NumberExpr, Const: gconstant.MakeInt64(n)}
+}
+
+// intZeroExpr returns an expression of the integer type t with all the bits cleared.
+func intZeroExpr(t *shaderir.Type) shaderir.Expr {
+	if t.Main == shaderir.Int {
+		return intConstExpr(0)
+	}
+	return shaderir.Expr{
+		Type: shaderir.Call,
+		Exprs: []shaderir.Expr{
+			{Type: shaderir.BuiltinFuncExpr, BuiltinFunc: intVectorConstructor(t)},
+			intConstExpr(0),
+		},
+	}
+}
+
+// intComponentExpr returns an expression for the i-th component of the integer vector expression x.
+func intComponentExpr(x shaderir.Expr, i int) shaderir.Expr {
+	return shaderir.Expr{
+		Type: shaderir.FieldSelector,
+		Exprs: []shaderir.Expr{
+			x,
+			{Type: shaderir.SwizzlingExpr, Swizzling: "xyzw"[i : i+1], SwizzlingSet: shaderir.SwizzlingSetXYZW},
+		},
+	}
+}
+
+// intBinaryExpr returns the binary operation x op y.
+func intBinaryExpr(op shaderir.Op, x, y shaderir.Expr) shaderir.Expr {
+	return shaderir.Expr{Type: shaderir.Binary, Op: op, Exprs: []shaderir.Expr{x, y}}
+}
+
+// intSelectionExpr returns a selection that gives y when the scalar bool expression c is true, or z otherwise.
+func intSelectionExpr(c, y, z shaderir.Expr) shaderir.Expr {
+	return shaderir.Expr{Type: shaderir.Selection, Exprs: []shaderir.Expr{c, y, z}}
+}
+
+// outOfRangeShiftCountExpr returns a scalar bool expression that is true when the int shift count n is negative
+// or intBitSize or more, i.e., when the shading languages leave the shift undefined.
+func outOfRangeShiftCountExpr(n shaderir.Expr) shaderir.Expr {
+	return intBinaryExpr(shaderir.OrOr,
+		intBinaryExpr(shaderir.LessThanOp, n, intConstExpr(0)),
+		intBinaryExpr(shaderir.GreaterThanOp, n, intConstExpr(intBitSize-1)))
+}
+
+// definedIntBinaryExpr returns an expression for the integer operation x op y of the result type t, where x is
+// a scalar or a vector, y is a scalar int and op is one of Div, ModOp, LeftShift and RightShift. The result is
+// defined on every backend. See lowerIntBinaryOp for the semantics.
+func definedIntBinaryExpr(op shaderir.Op, x shaderir.Expr, t *shaderir.Type, y shaderir.Expr) shaderir.Expr {
+	switch op {
+	case shaderir.LeftShift:
+		// A left shift by an out-of-range count is 0.
+		return intSelectionExpr(outOfRangeShiftCountExpr(y), intZeroExpr(t), intBinaryExpr(op, x, y))
+	case shaderir.RightShift:
+		// A right shift by an out-of-range count fills every bit with the sign bit, like a right shift by
+		// intBitSize-1.
+		return intBinaryExpr(op, x, intSelectionExpr(outOfRangeShiftCountExpr(y), intConstExpr(intBitSize-1), y))
+	case shaderir.Div, shaderir.ModOp:
+		// A division or a remainder by zero is 0.
+		return intSelectionExpr(intBinaryExpr(shaderir.EqualOp, y, intConstExpr(0)), intZeroExpr(t), intBinaryExpr(op, x, y))
+	}
+	panic("shader: unexpected operator")
+}
+
+// exprHasUserCall reports whether e or any of its subexpressions calls a user-defined function.
+func exprHasUserCall(e shaderir.Expr) bool {
+	if e.Type == shaderir.Call && len(e.Exprs) > 0 && e.Exprs[0].Type == shaderir.FunctionExpr {
+		return true
+	}
+	for _, sub := range e.Exprs {
+		if exprHasUserCall(sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// lowerIntBinaryOp returns an expression for the integer operation x op y, where x and y have the integer types
+// xt and yt, and the statements that must precede the expression. op must be one of Div, ModOp, LeftShift and
+// RightShift. A constant shift count is validated at pos with the error's operator tok, and ok is false when it
+// is invalid.
+//
+// The shading languages leave the result undefined when a shift count is negative or intBitSize or more, and
+// when a divisor is zero, and the backends disagree on the results (#3791). Give the operations Go's results
+// where Go defines them: a left shift by such a count is 0, and a right shift fills every bit with the sign
+// bit. As a shader cannot panic like Go does for a negative count or a zero divisor, a negative count gives
+// the same results as a count of intBitSize or more, and a division or a remainder by zero gives 0.
+func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.Token, op shaderir.Op, x shaderir.Expr, xt shaderir.Type, y shaderir.Expr, yt shaderir.Type) (expr shaderir.Expr, stmts []shaderir.Stmt, ok bool) {
+	if exprHasUserCall(x) {
+		var ss []shaderir.Stmt
+		x, ss = cs.temporary(block, x, xt)
+		stmts = append(stmts, ss...)
+	}
+
+	if y.Const != nil {
+		if op == shaderir.LeftShift || op == shaderir.RightShift {
+			count, valid := cs.shiftCount(pos, tok, y.Const)
+			if !valid {
+				return shaderir.Expr{}, nil, false
+			}
+			if count >= intBitSize {
+				if op == shaderir.LeftShift {
+					return intZeroExpr(&xt), stmts, true
+				}
+				y = intConstExpr(intBitSize - 1)
+			}
+		}
+		return intBinaryExpr(op, x, y), stmts, true
+	}
+
+	// The lowered expression refers to y more than once, so evaluate it only once.
+	y, ss := cs.temporary(block, y, yt)
+	stmts = append(stmts, ss...)
+
+	if !yt.IsIntVector() {
+		return definedIntBinaryExpr(op, x, &xt, y), stmts, true
+	}
+
+	// Each component of y needs its own condition, and only Metal allows a vector condition in a selection.
+	// Apply the operation component-wise, evaluating x only once as well. xt is the same type as yt.
+	x, ss = cs.temporary(block, x, xt)
+	stmts = append(stmts, ss...)
+	es := []shaderir.Expr{{Type: shaderir.BuiltinFuncExpr, BuiltinFunc: intVectorConstructor(&xt)}}
+	intT := shaderir.Type{Main: shaderir.Int}
+	for i := range yt.VectorElementCount() {
+		es = append(es, definedIntBinaryExpr(op, intComponentExpr(x, i), &intT, intComponentExpr(y, i)))
+	}
+	return shaderir.Expr{Type: shaderir.Call, Exprs: es}, stmts, true
+}
+
+// temporary returns an expression for the value of the expression e of type t, along with the assignment
+// statement that stores the value. A local variable is already stored, so it is returned as is with no
+// statement.
+func (cs *compileState) temporary(block *block, e shaderir.Expr, t shaderir.Type) (shaderir.Expr, []shaderir.Stmt) {
+	if e.Type == shaderir.LocalVariable {
+		return e, nil
+	}
+	idx := block.totalLocalVariableCount()
+	block.vars = append(block.vars, variable{
+		typ: t,
+	})
+	return shaderir.Expr{Type: shaderir.LocalVariable, Index: idx}, []shaderir.Stmt{
+		{
+			Type: shaderir.Assign,
+			Exprs: []shaderir.Expr{
+				{Type: shaderir.LocalVariable, Index: idx},
+				e,
+			},
+		},
+	}
+}
+
 func (cs *compileState) parseExpr(block *block, fname string, expr ast.Expr, markLocalVariableUsed bool) ([]shaderir.Expr, []shaderir.Type, []shaderir.Stmt, bool) {
 	switch e := expr.(type) {
 	case *ast.BasicLit:
@@ -223,19 +394,24 @@ func (cs *compileState) parseExpr(block *block, fname string, expr ast.Expr, mar
 			}, []shaderir.Type{t}, stmts, true
 		}
 
-		if (e.Op == token.SHL || e.Op == token.SHR) && rhs[0].Const != nil {
-			if _, ok := cs.shiftCount(e.Pos(), e.Op, rhs[0].Const); !ok {
+		expr := shaderir.Expr{
+			Type:  shaderir.Binary,
+			Op:    op2,
+			Exprs: []shaderir.Expr{lhs[0], rhs[0]},
+		}
+		// Shifts and remainders are integer-only. A division is lowered only when it is an integer division.
+		if op2 == shaderir.ModOp || op2 == shaderir.LeftShift || op2 == shaderir.RightShift ||
+			(op2 == shaderir.Div && (t.Main == shaderir.Int || t.IsIntVector())) {
+			var ss []shaderir.Stmt
+			var ok bool
+			expr, ss, ok = cs.lowerIntBinaryOp(block, e.Pos(), e.Op, op2, lhs[0], t, rhs[0], rhst)
+			if !ok {
 				return nil, nil, nil, false
 			}
+			stmts = append(stmts, ss...)
 		}
 
-		return []shaderir.Expr{
-			{
-				Type:  shaderir.Binary,
-				Op:    op2,
-				Exprs: []shaderir.Expr{lhs[0], rhs[0]},
-			},
-		}, []shaderir.Type{t}, stmts, true
+		return []shaderir.Expr{expr}, []shaderir.Type{t}, stmts, true
 
 	case *ast.CallExpr:
 		var (
