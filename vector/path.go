@@ -614,17 +614,20 @@ func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 // reconstruction therefore misses genuine full turns: for example, with
 // const start = 340 * math.Pi / 180, the float32 values of start and start+2π differ from 2π
 // by about 6.5e-07, and neither endpoint can be reconstructed from the other by adding or
-// subtracting a turn. Instead, the sweep is a full circle when its remainder from a whole
-// number of turns is no larger than the rounding error the two endpoints could carry: half a
-// float32 step for each endpoint, plus the rounding error of the float32 turn constant
-// float32(n·2π) itself. That bound is what separates the cases: the 340° remainder (6.5e-07)
-// is inside its bound (~9e-07), while the partial arc at large angles (1_000_006.375, remainder
-// 0.092) is outside its bound (0.0625) and stays a partial arc. The price of this check is
-// that a partial sweep within the rounding error of a full turn is indistinguishable from a
-// full turn and is treated as one; at ordinary angles that is under a microradian, and at very
-// large angles the float32 grid is too coarse to tell them apart. The direction does not matter
-// for this check: a full turn is a full circle in either direction, and dir only controls
-// traversal in addArcOrCircle.
+// subtracting a turn. Instead, the sweep is a full circle when a whole number of turns lies
+// within the range of sweeps the endpoints' rounding intervals allow, plus the rounding error
+// of the float32 turn constant float32(n·2π) itself. The intervals are asymmetric at powers
+// of two, where the float32 step below is half the step above, so the direction matters:
+// shrinking an over-long sweep can use only half the step below the higher endpoint and half
+// the step above the lower one, and growing a short sweep uses the opposite pair. That is what
+// separates the cases: the 340° remainder (6.5e-07) is inside its bound (~9e-07), while the
+// partial arcs at large angles (1_000_006.375, remainder 0.092, bound 0.0625; and the sweep
+// ending exactly at 1<<20, remainder 0.0918, bound 0.0625) are outside theirs and stay partial
+// arcs. The price of this check is that a partial sweep within the rounding error of a full
+// turn is indistinguishable from a full turn and is treated as one; at ordinary angles that is
+// under a microradian, and at very large angles the float32 grid is too coarse to tell them
+// apart. The direction does not matter for this check: a full turn is a full circle in either
+// direction, and dir only controls traversal in addArcOrCircle.
 func isFullCircleSweep(startAngle, endAngle float32) bool {
 	lo := min(startAngle, endAngle)
 	hi := max(startAngle, endAngle)
@@ -633,16 +636,22 @@ func isFullCircleSweep(startAngle, endAngle float32) bool {
 	if n < 1 {
 		return false
 	}
-	remainder := math.Abs(sweep - n*2*math.Pi)
-	bound := (float32Step(lo)+float32Step(hi))/2 + math.Abs(float64(float32(n*2*math.Pi))-n*2*math.Pi)
-	return remainder <= bound
+	diff := sweep - n*2*math.Pi
+	slack := math.Abs(float64(float32(n*2*math.Pi)) - n*2*math.Pi)
+	if diff >= 0 {
+		return diff <= (float32StepDown(hi)+float32StepUp(lo))/2+slack
+	}
+	return -diff <= (float32StepUp(hi)+float32StepDown(lo))/2+slack
 }
 
-// float32Step returns the spacing between adjacent float32 values around x.
-func float32Step(x float32) float64 {
-	up := math.Abs(float64(math.Nextafter32(x, math.MaxFloat32) - x))
-	down := math.Abs(float64(math.Nextafter32(x, -math.MaxFloat32) - x))
-	return max(up, down)
+// float32StepUp returns the spacing from x to the next float32 value above it.
+func float32StepUp(x float32) float64 {
+	return float64(math.Nextafter32(x, math.MaxFloat32)) - float64(x)
+}
+
+// float32StepDown returns the spacing from x to the next float32 value below it.
+func float32StepDown(x float32) float64 {
+	return float64(x) - float64(math.Nextafter32(x, -math.MaxFloat32))
 }
 
 func (p *Path) addArc(x, y, radius float64, startAngle, endAngle float32, dir Direction) {

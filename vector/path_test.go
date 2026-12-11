@@ -540,6 +540,27 @@ func TestArcPartialSweepAtLargeAngles(t *testing.T) {
 	}
 }
 
+func TestArcPartialSweepEndingAtPowerOfTwo(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A partial arc ending exactly at a power of two must not be treated as a full circle.
+	// The sweep is 6.375 radians, about 0.0918 above one turn. The float32 step below
+	// 1<<20 is 0.0625, half the step above it, so the endpoints' rounding intervals can
+	// shrink the sweep by at most 0.0625 and cannot reach a whole turn. Reproduced by
+	// Hajime Hoshi on PR #4097: this gave Bounds (50,49)-(151,151), a full circle,
+	// instead of the partial arc's (147,112)-(149,116).
+	var p vector.Path
+	p.Arc(cx, cy, radius, 1_048_569.625, 1<<20, vector.Clockwise)
+
+	if got := p.Bounds(); got.Dx() > 2 || got.Dy() > 4 {
+		t.Errorf("bounds: got: %v, want: a rectangle not bigger than 2x4", got)
+	}
+}
+
 func TestArcFullCircleCounterClockwise(t *testing.T) {
 	const (
 		cx     = 100
