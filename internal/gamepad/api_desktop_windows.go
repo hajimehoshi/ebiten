@@ -228,7 +228,7 @@ func isXInputDLLAvailable() bool {
 // call, since the last-error slot is per-thread and a goroutine can move to
 // another thread between the two Proc.Call invocations.
 func clearLastError() {
-	procSetLastError.Call(0)
+	_, _, _ = procSetLastError.Call(0)
 }
 
 func _GetModuleHandleW() (uintptr, error) {
