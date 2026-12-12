@@ -217,24 +217,31 @@ func (cs *compileState) parseStmt(block *block, fname string, stmt ast.Stmt, inP
 				return nil, false
 			}
 
-			if (op == shaderir.LeftShift || op == shaderir.RightShift) && rhs[0].Const != nil {
-				if _, ok := cs.shiftCount(stmt.Pos(), stmt.Tok, rhs[0].Const); !ok {
+			expr := shaderir.Expr{
+				Type: shaderir.Binary,
+				Op:   op,
+				Exprs: []shaderir.Expr{
+					lhs[0],
+					rhs[0],
+				},
+			}
+			// Shifts and remainders are integer-only. A division is lowered only when it is an integer division.
+			if op == shaderir.ModOp || op == shaderir.LeftShift || op == shaderir.RightShift ||
+				(op == shaderir.Div && (lts[0].Main == shaderir.Int || lts[0].IsIntVector())) {
+				var ss []shaderir.Stmt
+				var ok bool
+				expr, ss, ok = cs.lowerIntBinaryOp(block, stmt.Pos(), stmt.Tok, op, lhs[0], lts[0], rhs[0], rts[0])
+				if !ok {
 					return nil, false
 				}
+				stmts = append(stmts, ss...)
 			}
 
 			stmts = append(stmts, shaderir.Stmt{
 				Type: shaderir.Assign,
 				Exprs: []shaderir.Expr{
 					lhs[0],
-					{
-						Type: shaderir.Binary,
-						Op:   op,
-						Exprs: []shaderir.Expr{
-							lhs[0],
-							rhs[0],
-						},
-					},
+					expr,
 				},
 			})
 		default:
