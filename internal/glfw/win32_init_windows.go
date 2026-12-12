@@ -242,14 +242,8 @@ func createHelperWindow() error {
 func createBlankCursor() error {
 	// HACK: Create a transparent cursor as using the NULL cursor breaks
 	//       using SetCursorPos when connected over RDP
-	cursorWidth, err := _GetSystemMetrics(_SM_CXCURSOR)
-	if err != nil {
-		return err
-	}
-	cursorHeight, err := _GetSystemMetrics(_SM_CYCURSOR)
-	if err != nil {
-		return err
-	}
+	cursorWidth := _GetSystemMetrics(_SM_CXCURSOR)
+	cursorHeight := _GetSystemMetrics(_SM_CYCURSOR)
 	andMask := make([]byte, cursorWidth*cursorHeight/8)
 	for i := range andMask {
 		andMask[i] = 0xff
@@ -270,11 +264,7 @@ func initRemoteSession() error {
 	}
 
 	// Check if the current process was started with Remote Desktop.
-	r, err := _GetSystemMetrics(_SM_REMOTESESSION)
-	if err != nil {
-		return err
-	}
-	_glfw.platformWindow.isRemoteSession = r > 0
+	_glfw.platformWindow.isRemoteSession = _GetSystemMetrics(_SM_REMOTESESSION) > 0
 
 	// With Remote Desktop, we need to create a blank cursor because the cursor is set to nil
 	// if it cannot be moved to the center in capture mode. Without Remote Desktop,

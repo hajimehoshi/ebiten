@@ -583,11 +583,7 @@ func (w *Window) maximizeWindowManually() error {
 			if err := _AdjustWindowRectEx(&rect, style, false, exStyle); err != nil {
 				return err
 			}
-			m, err := _GetSystemMetrics(_SM_CYCAPTION)
-			if err != nil {
-				return err
-			}
-			_OffsetRect(&rect, 0, m)
+			_OffsetRect(&rect, 0, _GetSystemMetrics(_SM_CYCAPTION))
 		}
 
 		if rect.bottom > mi.rcWork.bottom {
@@ -972,16 +968,8 @@ func windowProc(hWnd windows.HWND, uMsg uint32, wParam _WPARAM, lParam _LPARAM) 
 					smy = _SM_CYVIRTUALSCREEN
 				}
 
-				width, err := _GetSystemMetrics(smx)
-				if err != nil {
-					_glfw.errors = append(_glfw.errors, err)
-					return 0
-				}
-				height, err := _GetSystemMetrics(smy)
-				if err != nil {
-					_glfw.errors = append(_glfw.errors, err)
-					return 0
-				}
+				width := _GetSystemMetrics(smx)
+				height := _GetSystemMetrics(smy)
 
 				pos := _POINT{
 					x: int32(float64(data.mouse.lLastX) / 65535.0 * float64(width)),
@@ -1468,27 +1456,15 @@ func (w *Window) setIconFromExecutable() error {
 		return nil
 	}
 
-	cxIcon, err := _GetSystemMetrics(_SM_CXICON)
-	if err != nil {
-		return err
-	}
-	cyIcon, err := _GetSystemMetrics(_SM_CYICON)
-	if err != nil {
-		return err
-	}
+	cxIcon := _GetSystemMetrics(_SM_CXICON)
+	cyIcon := _GetSystemMetrics(_SM_CYICON)
 	bigIcon, err := exeicon.Extract(int(cxIcon), int(cyIcon))
 	if err != nil {
 		slog.Error("glfw: extracting the large window icon from the executable failed", "error", err)
 	}
 
-	cxSmIcon, err := _GetSystemMetrics(_SM_CXSMICON)
-	if err != nil {
-		return err
-	}
-	cySmIcon, err := _GetSystemMetrics(_SM_CYSMICON)
-	if err != nil {
-		return err
-	}
+	cxSmIcon := _GetSystemMetrics(_SM_CXSMICON)
+	cySmIcon := _GetSystemMetrics(_SM_CYSMICON)
 	smallIcon, err := exeicon.Extract(int(cxSmIcon), int(cySmIcon))
 	if err != nil {
 		slog.Error("glfw: extracting the small window icon from the executable failed", "error", err)
@@ -1706,26 +1682,15 @@ func (w *Window) platformSetWindowIcon(images []*Image) error {
 	var bigIcon, smallIcon _HICON
 
 	if len(images) > 0 {
-		cxIcon, err := _GetSystemMetrics(_SM_CXICON)
-		if err != nil {
-			return err
-		}
-		cyIcon, err := _GetSystemMetrics(_SM_CYICON)
-		if err != nil {
-			return err
-		}
-		cxsmIcon, err := _GetSystemMetrics(_SM_CXSMICON)
-		if err != nil {
-			return err
-		}
-		cysmIcon, err := _GetSystemMetrics(_SM_CYSMICON)
-		if err != nil {
-			return err
-		}
+		cxIcon := _GetSystemMetrics(_SM_CXICON)
+		cyIcon := _GetSystemMetrics(_SM_CYICON)
+		cxsmIcon := _GetSystemMetrics(_SM_CXSMICON)
+		cysmIcon := _GetSystemMetrics(_SM_CYSMICON)
 
 		bigImage := chooseImage(images, int(cxIcon), int(cyIcon))
 		smallImage := chooseImage(images, int(cxsmIcon), int(cysmIcon))
 
+		var err error
 		bigIcon, err = createIcon(bigImage, 0, 0, true)
 		if err != nil {
 			return err

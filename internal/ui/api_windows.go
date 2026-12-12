@@ -93,12 +93,12 @@ var (
 	procGetKeyState       = user32.NewProc("GetKeyState")
 )
 
-func _ImmAssociateContext(hwnd windows.HWND, hIMC uintptr) (uintptr, error) {
-	r, _, e := procImmAssociateContext.Call(uintptr(hwnd), hIMC)
-	if e != nil && !errors.Is(e, windows.ERROR_SUCCESS) {
-		return 0, fmt.Errorf("ui: ImmAssociateContext failed: error code: %w", e)
-	}
-	return r, nil
+// _ImmAssociateContext returns the input context previously associated with the
+// window, which is legitimately 0 when there was none. ImmAssociateContext is
+// not documented to set the last error.
+func _ImmAssociateContext(hwnd windows.HWND, hIMC uintptr) uintptr {
+	r, _, _ := procImmAssociateContext.Call(uintptr(hwnd), hIMC)
+	return r
 }
 
 func _CoCreateInstance(rclsid *windows.GUID, pUnkOuter unsafe.Pointer, dwClsContext uint32, riid *windows.GUID) (unsafe.Pointer, error) {
@@ -159,11 +159,10 @@ func _GetKeyState(nVirtKey int) int16 {
 }
 
 func _DwmSetWindowAttribute(hwnd windows.HWND, dwAttribute uint32, pvAttribute unsafe.Pointer, cbAttribute uint32) error {
-	r, _, e := procDwmSetWindowAttribute.Call(uintptr(hwnd), uintptr(dwAttribute), uintptr(pvAttribute), uintptr(cbAttribute))
+	// DwmSetWindowAttribute reports its result as an HRESULT and is not
+	// documented to set the last error.
+	r, _, _ := procDwmSetWindowAttribute.Call(uintptr(hwnd), uintptr(dwAttribute), uintptr(pvAttribute), uintptr(cbAttribute))
 	if uint32(r) != uint32(windows.S_OK) {
-		if e != nil && !errors.Is(e, windows.ERROR_SUCCESS) {
-			return fmt.Errorf("ui: DwmSetWindowAttribute failed: error code: %w", e)
-		}
 		return fmt.Errorf("ui: DwmSetWindowAttribute failed: HRESULT(%d)", uint32(r))
 	}
 	return nil

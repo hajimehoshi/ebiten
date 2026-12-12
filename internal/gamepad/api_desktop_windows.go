@@ -15,6 +15,7 @@
 package gamepad
 
 import (
+	"errors"
 	"fmt"
 	"structs"
 	"syscall"
@@ -264,12 +265,10 @@ func _SetWindowLongPtrW(hWnd windows.HWND, nIndex int32, dwNewLong uintptr) (uin
 		// 32-Bit Windows.
 		p = procSetWindowLongW
 	}
+	// The previous value can legitimately be 0.
 	h, _, e := p.Call(uintptr(hWnd), uintptr(nIndex), dwNewLong)
-	if h == 0 {
-		if e != nil && e != windows.ERROR_SUCCESS {
-			return 0, fmt.Errorf("gamepad: SetWindowLongPtrW failed: %w", e)
-		}
-		return 0, fmt.Errorf("gamepad: SetWindowLongPtrW returned 0")
+	if h == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
+		return 0, fmt.Errorf("gamepad: SetWindowLongPtrW failed: %w", e)
 	}
 	return h, nil
 }
