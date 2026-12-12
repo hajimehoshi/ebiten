@@ -22,11 +22,11 @@ void F3(constant Uniforms& uniforms, int l0, int2 l1, int2 l2, thread int& l3, t
 void F0(constant Uniforms& uniforms, int l0, int2 l1, thread int& l2, thread int2& l3) {
 	int l4 = 0;
 	int2 l5 = int2(0);
-	l4 = 0;
+	l4 = static_cast<int>(0);
 	l4 = (l4) + ((l0) >> (31));
 	l5 = int2(0);
 	l5 = (l5) + ((l1) >> (31));
-	l0 = 0;
+	l0 = static_cast<int>(0);
 	l1 = (l1) >> (31);
 	l2 = (l4) + (l0);
 	l3 = (l5) + (l1);

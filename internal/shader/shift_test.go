@@ -251,3 +251,168 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 		}
 	}
 }
+
+// TestCompileShortCircuitIntDivMod checks that lowering an integer division or shift on the
+// right-hand side of && or || keeps operand evaluation inside the short-circuited branch.
+func TestCompileShortCircuitIntDivMod(t *testing.T) {
+	cases := []struct {
+		name string
+		cond string
+	}{
+		{"&& divisor", "i >= 0 && i < len(a) && 8/a[i] > 0"},
+		{"|| divisor", "i < 0 || i >= len(a) || 8/a[i] > 0"},
+		{"&& dividend", "i >= 0 && i < len(a) && a[i]/N > 0"},
+		{"nested && ||", "(i >= 0 && i < len(a) && 8/a[i] > 0) || (i >= 1 && i < len(a) && 8/a[i] < 0)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := fmt.Sprintf(`//kage:unit pixels
+
+package main
+
+var N int
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	a := [4]int{1, 2, 3, 4}
+	i := int(src0Pos.x)
+	if %s {
+		return vec4(1)
+	}
+	return vec4(0)
+}`, c.cond)
+			_, outputs := compileShaderBackends(t, src)
+			for _, o := range outputs {
+				ifIdx := strings.Index(o.shader, "if (")
+				readIdx := strings.Index(o.shader, "[l")
+				if ifIdx < 0 || readIdx < 0 || readIdx < ifIdx {
+					t.Errorf("%s must evaluate a[i] inside the short-circuited if, but got:\n%s", o.name, o.shader)
+				}
+			}
+		})
+	}
+
+	t.Run("overflow inside short-circuited rhs still errors", func(t *testing.T) {
+		src := `//kage:unit pixels
+
+package main
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	a := [4]int{1, 2, 3, 4}
+	i := int(src0Pos.x)
+	if i >= 0 && (1<<40)/a[i] > 0 {
+		return vec4(1)
+	}
+	return vec4(0)
+}`
+		if _, err := graphics.CompileShader([]byte(src)); err == nil {
+			t.Errorf("Compile must fail on overflowing constant inside short-circuited rhs")
+		}
+	})
+}
+
+// TestCompileDerivativeBeforeLoweredGuard checks that derivatives in the left-hand side of a
+// lowered division, remainder, or shift are evaluated before the generated selection condition.
+func TestCompileDerivativeBeforeLoweredGuard(t *testing.T) {
+	cases := []struct {
+		name      string
+		expr      string
+		derivName map[string]string
+	}{
+		{
+			name:      "dfdx / runtime",
+			expr:      "int(dfdx(src0Pos.x * 4)) / int(dstPos.x)",
+			derivName: map[string]string{"GLSL": "dFdx(", "HLSL": "ddx(", "Metal": "dfdx("},
+		},
+		{
+			name:      "dfdy % runtime",
+			expr:      "int(dfdy(src0Pos.y * 4)) % int(dstPos.x)",
+			derivName: map[string]string{"GLSL": "dFdy(", "HLSL": "ddy(", "Metal": "dfdy("},
+		},
+		{
+			name:      "fwidth << runtime",
+			expr:      "int(fwidth(src0Pos.x)) << N",
+			derivName: map[string]string{"GLSL": "fwidth(", "HLSL": "fwidth(", "Metal": "fwidth("},
+		},
+		{
+			name:      "dfdx << 40",
+			expr:      "int(dfdx(src0Pos.x * 4)) << 40",
+			derivName: map[string]string{"GLSL": "dFdx(", "HLSL": "ddx(", "Metal": "dfdx("},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := fmt.Sprintf(`//kage:unit pixels
+
+package main
+
+var N int
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	r := %s
+	return vec4(float(r))
+}`, c.expr)
+			_, outputs := compileShaderBackends(t, src)
+			for _, o := range outputs {
+				dName := c.derivName[o.name]
+				dIdx := strings.Index(o.shader, dName)
+				if dIdx < 0 {
+					t.Errorf("%s must contain %s, but got:\n%s", o.name, dName, o.shader)
+					continue
+				}
+				if selIdx := strings.Index(o.shader, " ? "); selIdx >= 0 && dIdx > selIdx {
+					t.Errorf("%s must evaluate %s before ?:, but got:\n%s", o.name, dName, o.shader)
+				}
+			}
+		})
+	}
+}
+
+// TestCompileLoweredShiftRemainsRuntime checks that a shift lowered to zero preserves its
+// runtime status so an enclosing division follows the runtime zero-divisor rule.
+func TestCompileLoweredShiftRemainsRuntime(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"div by shifted uniform", "r := X / (X << 40)"},
+		{"rem by shifted uniform", "r := X % (X << 40)"},
+		{"div-assign by shifted uniform", "r := X; r /= (X << 40)"},
+		{"shift by shifted uniform", "r := 1 << (X << 40)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := fmt.Sprintf(`//kage:unit pixels
+
+package main
+
+var X int
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	%s
+	return vec4(float(r))
+}`, c.body)
+			_, outputs := compileShaderBackends(t, src)
+			for _, o := range outputs {
+				if !strings.Contains(o.shader, " ? ") {
+					t.Errorf("%s must lower enclosing operation as runtime, but got:\n%s", o.name, o.shader)
+				}
+			}
+		})
+	}
+
+	t.Run("shifted uniform is not a constant", func(t *testing.T) {
+		src := `//kage:unit pixels
+
+package main
+
+var X int
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	const c = X << 40
+	return vec4(float(c))
+}`
+		if _, err := graphics.CompileShader([]byte(src)); err == nil {
+			t.Errorf("Compile must reject X << 40 in a const declaration")
+		}
+	})
+}

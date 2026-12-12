@@ -13,11 +13,11 @@ void F3(in int l0, in ivec2 l1, in ivec2 l2, out int l3, out ivec2 l4);
 void F0(in int l0, in ivec2 l1, out int l2, out ivec2 l3) {
 	int l4 = 0;
 	ivec2 l5 = ivec2(0);
-	l4 = 0;
+	l4 = int(0);
 	l4 = (l4) + ((l0) >> (31));
 	l5 = ivec2(0);
 	l5 = (l5) + ((l1) >> (31));
-	l0 = 0;
+	l0 = int(0);
 	l1 = (l1) >> (31);
 	l2 = (l4) + (l0);
 	l3 = (l5) + (l1);

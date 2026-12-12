@@ -10,11 +10,11 @@ void F3(in int l0, in int2 l1, in int2 l2, out int l3, out int2 l4);
 void F0(in int l0, in int2 l1, out int l2, out int2 l3) {
 	int l4 = 0;
 	int2 l5 = 0;
-	l4 = 0;
+	l4 = int(0);
 	l4 = (l4) + ((l0) >> (31));
 	l5 = (int2)(0);
 	l5 = (l5) + ((l1) >> (31));
-	l0 = 0;
+	l0 = int(0);
 	l1 = (l1) >> (31);
 	l2 = (l4) + (l0);
 	l3 = (l5) + (l1);

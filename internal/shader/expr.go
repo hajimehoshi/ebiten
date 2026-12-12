@@ -96,18 +96,27 @@ func intConstExpr(n int64) shaderir.Expr {
 	return shaderir.Expr{Type: shaderir.NumberExpr, Const: gconstant.MakeInt64(n)}
 }
 
+// runtimeIntZeroExpr returns a non-constant expression of the integer type t with all the bits cleared.
+func runtimeIntZeroExpr(t *shaderir.Type) shaderir.Expr {
+	f := shaderir.IntF
+	if t.Main != shaderir.Int {
+		f = intVectorConstructor(t)
+	}
+	return shaderir.Expr{
+		Type: shaderir.Call,
+		Exprs: []shaderir.Expr{
+			{Type: shaderir.BuiltinFuncExpr, BuiltinFunc: f},
+			intConstExpr(0),
+		},
+	}
+}
+
 // intZeroExpr returns an expression of the integer type t with all the bits cleared.
 func intZeroExpr(t *shaderir.Type) shaderir.Expr {
 	if t.Main == shaderir.Int {
 		return intConstExpr(0)
 	}
-	return shaderir.Expr{
-		Type: shaderir.Call,
-		Exprs: []shaderir.Expr{
-			{Type: shaderir.BuiltinFuncExpr, BuiltinFunc: intVectorConstructor(t)},
-			intConstExpr(0),
-		},
-	}
+	return runtimeIntZeroExpr(t)
 }
 
 // intComponentExpr returns an expression for the i-th component of the integer vector expression x.
@@ -158,13 +167,24 @@ func definedIntBinaryExpr(op shaderir.Op, x shaderir.Expr, t *shaderir.Type, y s
 	panic("shader: unexpected operator")
 }
 
-// exprHasUserCall reports whether e or any of its subexpressions calls a user-defined function.
-func exprHasUserCall(e shaderir.Expr) bool {
-	if e.Type == shaderir.Call && len(e.Exprs) > 0 && e.Exprs[0].Type == shaderir.FunctionExpr {
-		return true
+// exprMustEvaluate reports whether e or any of its subexpressions calls a user-defined function or a
+// derivative built-in function. Such calls must remain in the original control flow and must not be skipped
+// by a lowered guard.
+func exprMustEvaluate(e shaderir.Expr) bool {
+	if e.Type == shaderir.Call && len(e.Exprs) > 0 {
+		callee := e.Exprs[0]
+		if callee.Type == shaderir.FunctionExpr {
+			return true
+		}
+		if callee.Type == shaderir.BuiltinFuncExpr {
+			switch callee.BuiltinFunc {
+			case shaderir.Dfdx, shaderir.Dfdy, shaderir.Fwidth:
+				return true
+			}
+		}
 	}
 	for _, sub := range e.Exprs {
-		if exprHasUserCall(sub) {
+		if exprMustEvaluate(sub) {
 			return true
 		}
 	}
@@ -183,12 +203,6 @@ func exprHasUserCall(e shaderir.Expr) bool {
 // bit. As a shader cannot panic like Go does for a negative count or a zero divisor, a negative count gives
 // the same results as a count of intBitSize or more, and a division or a remainder by zero gives 0.
 func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.Token, op shaderir.Op, x shaderir.Expr, xt shaderir.Type, y shaderir.Expr, yt shaderir.Type) (expr shaderir.Expr, stmts []shaderir.Stmt, ok bool) {
-	if exprHasUserCall(x) {
-		var ss []shaderir.Stmt
-		x, ss = cs.temporary(block, x, xt)
-		stmts = append(stmts, ss...)
-	}
-
 	if y.Const != nil {
 		if op == shaderir.LeftShift || op == shaderir.RightShift {
 			count, valid := cs.shiftCount(pos, tok, y.Const)
@@ -197,7 +211,15 @@ func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.
 			}
 			if count >= intBitSize {
 				if op == shaderir.LeftShift {
-					return intZeroExpr(&xt), stmts, true
+					if exprMustEvaluate(x) {
+						var ss []shaderir.Stmt
+						_, ss = cs.temporary(block, x, xt)
+						stmts = append(stmts, ss...)
+					}
+					// Keep the lowered zero a runtime value so an enclosing division follows the
+					// runtime zero-divisor rule rather than rejecting the shader with a constant
+					// division by zero.
+					return runtimeIntZeroExpr(&xt), stmts, true
 				}
 				y = intConstExpr(intBitSize - 1)
 			}
@@ -205,8 +227,13 @@ func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.
 		return intBinaryExpr(op, x, y), stmts, true
 	}
 
+	// Evaluate x before the generated condition (and before y) so derivatives and calls execute in the
+	// original control flow and x is evaluated only once even when y is a vector.
+	x, ss := cs.temporary(block, x, xt)
+	stmts = append(stmts, ss...)
+
 	// The lowered expression refers to y more than once, so evaluate it only once.
-	y, ss := cs.temporary(block, y, yt)
+	y, ss = cs.temporary(block, y, yt)
 	stmts = append(stmts, ss...)
 
 	if !yt.IsIntVector() {
@@ -214,10 +241,8 @@ func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.
 	}
 
 	// Each component of y needs its own condition, and only Metal allows a vector condition in a selection.
-	// Apply the operation component-wise, evaluating x only once as well. x is a vector of the same type as y,
-	// or a scalar int that every component shares (int / ivecN).
-	x, ss = cs.temporary(block, x, xt)
-	stmts = append(stmts, ss...)
+	// Apply the operation component-wise. x is a vector of the same type as y, or a scalar int that every
+	// component shares (int / ivecN).
 	es := []shaderir.Expr{{Type: shaderir.BuiltinFuncExpr, BuiltinFunc: intVectorConstructor(&yt)}}
 	intT := shaderir.Type{Main: shaderir.Int}
 	for i := range yt.VectorElementCount() {
@@ -228,6 +253,15 @@ func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.
 		es = append(es, definedIntBinaryExpr(op, xi, &intT, intComponentExpr(y, i)))
 	}
 	return shaderir.Expr{Type: shaderir.Call, Exprs: es}, stmts, true
+}
+
+func newSubBlock(outer *block) *block {
+	return &block{
+		outer: outer,
+		ir: &shaderir.Block{
+			LocalVarIndexOffset: outer.totalLocalVariableCount(),
+		},
+	}
 }
 
 // temporary returns an expression for the value of the expression e of type t, along with the assignment
@@ -250,6 +284,215 @@ func (cs *compileState) temporary(block *block, e shaderir.Expr, t shaderir.Type
 			},
 		},
 	}
+}
+
+func (cs *compileState) parseBinaryExpr(b *block, fname string, e *ast.BinaryExpr, markLocalVariableUsed bool) ([]shaderir.Expr, []shaderir.Type, []shaderir.Stmt, bool) {
+	var stmts []shaderir.Stmt
+
+	// Parse LHS first for the order of the statements.
+	lhs, ts, ss, ok := cs.parseExpr(b, fname, e.X, markLocalVariableUsed)
+	if !ok {
+		return nil, nil, nil, false
+	}
+	if len(lhs) != 1 {
+		cs.addError(e.Pos(), fmt.Sprintf("multiple-value context is not available at a binary operator: %s", e.X))
+		return nil, nil, nil, false
+	}
+	stmts = append(stmts, ss...)
+	if len(ts) == 0 {
+		cs.addError(e.Pos(), fmt.Sprintf("unexpected binary operator: %s", e.X))
+		return nil, nil, nil, false
+	}
+	lhst := ts[0]
+
+	shortCircuit := e.Op == token.LAND || e.Op == token.LOR
+	var rhsBlock *block
+	var tmpIdx int
+	rhsTargetBlock := b
+	if shortCircuit {
+		// Reserve the result variable before creating rhsBlock so its LocalVarIndexOffset
+		// accounts for it, and evaluate e.Y in a child block so any statements it emits stay
+		// guarded by the short-circuit condition.
+		tmpIdx = b.totalLocalVariableCount()
+		b.vars = append(b.vars, variable{
+			typ: shaderir.Type{Main: shaderir.Bool},
+		})
+		rhsBlock = newSubBlock(b)
+		rhsTargetBlock = rhsBlock
+	}
+	popShortCircuitTmp := func() {
+		if shortCircuit {
+			b.vars = b.vars[:len(b.vars)-1]
+		}
+	}
+
+	rhs, ts, rss, ok := cs.parseExpr(rhsTargetBlock, fname, e.Y, markLocalVariableUsed)
+	if !ok {
+		popShortCircuitTmp()
+		return nil, nil, nil, false
+	}
+	if len(rhs) != 1 {
+		popShortCircuitTmp()
+		cs.addError(e.Pos(), fmt.Sprintf("multiple-value context is not available at a binary operator: %s", e.Y))
+		return nil, nil, nil, false
+	}
+	if len(ts) == 0 {
+		popShortCircuitTmp()
+		cs.addError(e.Pos(), fmt.Sprintf("unexpected binary operator: %s", e.Y))
+		return nil, nil, nil, false
+	}
+	rhst := ts[0]
+
+	if lhs[0].Type == shaderir.Blank || rhs[0].Type == shaderir.Blank {
+		popShortCircuitTmp()
+		cs.addError(e.Pos(), "cannot use _ as value")
+		return nil, nil, nil, false
+	}
+
+	op := e.Op
+	// https://pkg.go.dev/go/constant/#BinaryOp
+	// "To force integer division of Int operands, use op == token.QUO_ASSIGN instead of
+	// token.QUO; the result is guaranteed to be Int in this case."
+	if op == token.QUO && lhs[0].Const != nil && lhs[0].Const.Kind() == gconstant.Int && rhs[0].Const != nil && rhs[0].Const.Kind() == gconstant.Int {
+		op = token.QUO_ASSIGN
+	}
+
+	op2, ok := shaderir.OpFromToken(e.Op, lhst, rhst)
+	if !ok {
+		popShortCircuitTmp()
+		cs.addError(e.Pos(), fmt.Sprintf("unexpected operator: %s", e.Op))
+		return nil, nil, nil, false
+	}
+
+	// Resolve untyped constants.
+	l, r, ok := shaderir.ResolveUntypedConstsForBinaryOp(op2, lhs[0].Const, rhs[0].Const, lhst, rhst)
+	if !ok {
+		popShortCircuitTmp()
+		cs.addError(e.Pos(), fmt.Sprintf("types don't match: %s %s %s", typeString(lhst, lhs[0].Const), op, typeString(rhst, rhs[0].Const)))
+		return nil, nil, nil, false
+	}
+	lhs[0].Const, rhs[0].Const = l, r
+
+	// If either is typed, resolve the other type.
+	// If both are untyped, keep them untyped.
+	if lhst.Main != shaderir.None || rhst.Main != shaderir.None {
+		if lhs[0].Const != nil {
+			switch lhs[0].Const.Kind() {
+			case gconstant.Float:
+				lhst = shaderir.Type{Main: shaderir.Float}
+			case gconstant.Int:
+				lhst = shaderir.Type{Main: shaderir.Int}
+			case gconstant.Bool:
+				lhst = shaderir.Type{Main: shaderir.Bool}
+			}
+		}
+		if rhs[0].Const != nil {
+			switch rhs[0].Const.Kind() {
+			case gconstant.Float:
+				rhst = shaderir.Type{Main: shaderir.Float}
+			case gconstant.Int:
+				rhst = shaderir.Type{Main: shaderir.Int}
+			case gconstant.Bool:
+				rhst = shaderir.Type{Main: shaderir.Bool}
+			}
+		}
+	}
+
+	t, ok := shaderir.TypeFromBinaryOp(op2, lhst, rhst, lhs[0].Const, rhs[0].Const)
+	if !ok {
+		popShortCircuitTmp()
+		cs.addError(e.Pos(), fmt.Sprintf("types don't match: %s %s %s", typeString(lhst, lhs[0].Const), op, typeString(rhst, rhs[0].Const)))
+		return nil, nil, nil, false
+	}
+
+	if shortCircuit {
+		if len(rss) > 0 || len(rhsBlock.vars) > 0 {
+			for _, v := range rhsBlock.vars {
+				rhsBlock.ir.LocalVars = append(rhsBlock.ir.LocalVars, v.typ)
+			}
+			tmp := shaderir.Expr{Type: shaderir.LocalVariable, Index: tmpIdx}
+			stmts = append(stmts, shaderir.Stmt{
+				Type:  shaderir.Assign,
+				Exprs: []shaderir.Expr{tmp, lhs[0]},
+			})
+			rss = append(rss, shaderir.Stmt{
+				Type:  shaderir.Assign,
+				Exprs: []shaderir.Expr{tmp, rhs[0]},
+			})
+			rhsBlock.ir.Stmts = rss
+			if !cs.checkIntConstRangeInStmts(e.Y.Pos(), rhsBlock.ir.Stmts) {
+				return nil, nil, nil, false
+			}
+			cond := tmp
+			if e.Op == token.LOR {
+				cond = shaderir.Expr{
+					Type:  shaderir.Unary,
+					Op:    shaderir.NotOp,
+					Exprs: []shaderir.Expr{tmp},
+				}
+			}
+			stmts = append(stmts, shaderir.Stmt{
+				Type:   shaderir.If,
+				Exprs:  []shaderir.Expr{cond},
+				Blocks: []*shaderir.Block{rhsBlock.ir},
+			})
+			return []shaderir.Expr{tmp}, []shaderir.Type{t}, stmts, true
+		}
+		popShortCircuitTmp()
+	} else {
+		stmts = append(stmts, rss...)
+	}
+
+	// A constant zero divisor is an error even when the dividend is not a constant.
+	if (op == token.QUO || op == token.QUO_ASSIGN || op == token.REM) && isConstZero(rhs[0].Const) {
+		cs.addError(e.Y.Pos(), "division by zero")
+		return nil, nil, nil, false
+	}
+
+	if lhs[0].Const != nil && rhs[0].Const != nil {
+		var v gconstant.Value
+		switch op {
+		case token.LAND, token.LOR:
+			b := gconstant.BoolVal(gconstant.BinaryOp(lhs[0].Const, op, rhs[0].Const))
+			v = gconstant.MakeBool(b)
+		case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+			v = gconstant.MakeBool(gconstant.Compare(lhs[0].Const, op, rhs[0].Const))
+		case token.SHL, token.SHR:
+			shift, ok := cs.shiftCount(e.Pos(), e.Op, rhs[0].Const)
+			if !ok {
+				return nil, nil, nil, false
+			}
+			v = gconstant.Shift(lhs[0].Const, op, shift)
+		default:
+			v = gconstant.BinaryOp(lhs[0].Const, op, rhs[0].Const)
+		}
+
+		return []shaderir.Expr{
+			{
+				Type:  shaderir.NumberExpr,
+				Const: v,
+			},
+		}, []shaderir.Type{t}, stmts, true
+	}
+
+	expr := shaderir.Expr{
+		Type:  shaderir.Binary,
+		Op:    op2,
+		Exprs: []shaderir.Expr{lhs[0], rhs[0]},
+	}
+	// Shifts and remainders are integer-only. A division is lowered only when it is an integer division.
+	if op2 == shaderir.ModOp || op2 == shaderir.LeftShift || op2 == shaderir.RightShift ||
+		(op2 == shaderir.Div && (t.Main == shaderir.Int || t.IsIntVector())) {
+		var ss []shaderir.Stmt
+		var ok bool
+		expr, ss, ok = cs.lowerIntBinaryOp(b, e.Pos(), e.Op, op2, lhs[0], lhst, rhs[0], rhst)
+		if !ok {
+			return nil, nil, nil, false
+		}
+		stmts = append(stmts, ss...)
+	}
+
+	return []shaderir.Expr{expr}, []shaderir.Type{t}, stmts, true
 }
 
 func (cs *compileState) parseExpr(block *block, fname string, expr ast.Expr, markLocalVariableUsed bool) ([]shaderir.Expr, []shaderir.Type, []shaderir.Stmt, bool) {
@@ -277,147 +520,7 @@ func (cs *compileState) parseExpr(block *block, fname string, expr ast.Expr, mar
 		}
 
 	case *ast.BinaryExpr:
-		var stmts []shaderir.Stmt
-
-		// Parse LHS first for the order of the statements.
-		lhs, ts, ss, ok := cs.parseExpr(block, fname, e.X, markLocalVariableUsed)
-		if !ok {
-			return nil, nil, nil, false
-		}
-		if len(lhs) != 1 {
-			cs.addError(e.Pos(), fmt.Sprintf("multiple-value context is not available at a binary operator: %s", e.X))
-			return nil, nil, nil, false
-		}
-		stmts = append(stmts, ss...)
-		if len(ts) == 0 {
-			cs.addError(e.Pos(), fmt.Sprintf("unexpected binary operator: %s", e.X))
-			return nil, nil, nil, false
-		}
-		lhst := ts[0]
-
-		rhs, ts, ss, ok := cs.parseExpr(block, fname, e.Y, markLocalVariableUsed)
-		if !ok {
-			return nil, nil, nil, false
-		}
-		if len(rhs) != 1 {
-			cs.addError(e.Pos(), fmt.Sprintf("multiple-value context is not available at a binary operator: %s", e.Y))
-			return nil, nil, nil, false
-		}
-		stmts = append(stmts, ss...)
-		if len(ts) == 0 {
-			cs.addError(e.Pos(), fmt.Sprintf("unexpected binary operator: %s", e.Y))
-			return nil, nil, nil, false
-		}
-		rhst := ts[0]
-
-		if lhs[0].Type == shaderir.Blank || rhs[0].Type == shaderir.Blank {
-			cs.addError(e.Pos(), "cannot use _ as value")
-			return nil, nil, nil, false
-		}
-
-		op := e.Op
-		// https://pkg.go.dev/go/constant/#BinaryOp
-		// "To force integer division of Int operands, use op == token.QUO_ASSIGN instead of
-		// token.QUO; the result is guaranteed to be Int in this case."
-		if op == token.QUO && lhs[0].Const != nil && lhs[0].Const.Kind() == gconstant.Int && rhs[0].Const != nil && rhs[0].Const.Kind() == gconstant.Int {
-			op = token.QUO_ASSIGN
-		}
-
-		op2, ok := shaderir.OpFromToken(e.Op, lhst, rhst)
-		if !ok {
-			cs.addError(e.Pos(), fmt.Sprintf("unexpected operator: %s", e.Op))
-			return nil, nil, nil, false
-		}
-
-		// Resolve untyped constants.
-		l, r, ok := shaderir.ResolveUntypedConstsForBinaryOp(op2, lhs[0].Const, rhs[0].Const, lhst, rhst)
-		if !ok {
-			cs.addError(e.Pos(), fmt.Sprintf("types don't match: %s %s %s", typeString(lhst, lhs[0].Const), op, typeString(rhst, rhs[0].Const)))
-			return nil, nil, nil, false
-		}
-		lhs[0].Const, rhs[0].Const = l, r
-
-		// If either is typed, resolve the other type.
-		// If both are untyped, keep them untyped.
-		if lhst.Main != shaderir.None || rhst.Main != shaderir.None {
-			if lhs[0].Const != nil {
-				switch lhs[0].Const.Kind() {
-				case gconstant.Float:
-					lhst = shaderir.Type{Main: shaderir.Float}
-				case gconstant.Int:
-					lhst = shaderir.Type{Main: shaderir.Int}
-				case gconstant.Bool:
-					lhst = shaderir.Type{Main: shaderir.Bool}
-				}
-			}
-			if rhs[0].Const != nil {
-				switch rhs[0].Const.Kind() {
-				case gconstant.Float:
-					rhst = shaderir.Type{Main: shaderir.Float}
-				case gconstant.Int:
-					rhst = shaderir.Type{Main: shaderir.Int}
-				case gconstant.Bool:
-					rhst = shaderir.Type{Main: shaderir.Bool}
-				}
-			}
-		}
-
-		t, ok := shaderir.TypeFromBinaryOp(op2, lhst, rhst, lhs[0].Const, rhs[0].Const)
-		if !ok {
-			cs.addError(e.Pos(), fmt.Sprintf("types don't match: %s %s %s", typeString(lhst, lhs[0].Const), op, typeString(rhst, rhs[0].Const)))
-			return nil, nil, nil, false
-		}
-
-		// A constant zero divisor is an error even when the dividend is not a constant.
-		if (op == token.QUO || op == token.QUO_ASSIGN || op == token.REM) && isConstZero(rhs[0].Const) {
-			cs.addError(e.Y.Pos(), "division by zero")
-			return nil, nil, nil, false
-		}
-
-		if lhs[0].Const != nil && rhs[0].Const != nil {
-			var v gconstant.Value
-			switch op {
-			case token.LAND, token.LOR:
-				b := gconstant.BoolVal(gconstant.BinaryOp(lhs[0].Const, op, rhs[0].Const))
-				v = gconstant.MakeBool(b)
-			case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
-				v = gconstant.MakeBool(gconstant.Compare(lhs[0].Const, op, rhs[0].Const))
-			case token.SHL, token.SHR:
-				shift, ok := cs.shiftCount(e.Pos(), e.Op, rhs[0].Const)
-				if !ok {
-					return nil, nil, nil, false
-				}
-				v = gconstant.Shift(lhs[0].Const, op, shift)
-			default:
-				v = gconstant.BinaryOp(lhs[0].Const, op, rhs[0].Const)
-			}
-
-			return []shaderir.Expr{
-				{
-					Type:  shaderir.NumberExpr,
-					Const: v,
-				},
-			}, []shaderir.Type{t}, stmts, true
-		}
-
-		expr := shaderir.Expr{
-			Type:  shaderir.Binary,
-			Op:    op2,
-			Exprs: []shaderir.Expr{lhs[0], rhs[0]},
-		}
-		// Shifts and remainders are integer-only. A division is lowered only when it is an integer division.
-		if op2 == shaderir.ModOp || op2 == shaderir.LeftShift || op2 == shaderir.RightShift ||
-			(op2 == shaderir.Div && (t.Main == shaderir.Int || t.IsIntVector())) {
-			var ss []shaderir.Stmt
-			var ok bool
-			expr, ss, ok = cs.lowerIntBinaryOp(block, e.Pos(), e.Op, op2, lhs[0], lhst, rhs[0], rhst)
-			if !ok {
-				return nil, nil, nil, false
-			}
-			stmts = append(stmts, ss...)
-		}
-
-		return []shaderir.Expr{expr}, []shaderir.Type{t}, stmts, true
+		return cs.parseBinaryExpr(block, fname, e, markLocalVariableUsed)
 
 	case *ast.CallExpr:
 		var (
