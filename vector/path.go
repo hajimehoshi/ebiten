@@ -595,6 +595,8 @@ func euclideanMod(a, b float32) float32 {
 // If any coordinate, radius, or angle is infinite or NaN, Arc does nothing.
 // Otherwise, Arc panics if radius is negative, leaving the path unchanged.
 // If radius is zero, Arc adds a line to (x, y), or starts a sub-path there if none exists.
+// If endAngle is a positive multiple of 2π away from startAngle, Arc adds a full circle.
+// This allows for the rounding of float32 angles, as in startAngle+2*math.Pi.
 func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 	if !isRegular(float64(x)) || !isRegular(float64(y)) || !isRegular(float64(startAngle)) || !isRegular(float64(endAngle)) {
 		return
@@ -602,10 +604,73 @@ func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 	if !checkRegularNonNegative(float64(radius), "radius") {
 		return
 	}
-	p.addArc(float64(x), float64(y), float64(radius), startAngle, endAngle, dir)
+	p.addArcOrCircle(float64(x), float64(y), float64(radius), startAngle, endAngle, dir, isFullCircleSweep(startAngle, endAngle))
+}
+
+// isFullCircleSweep reports whether the sweep from startAngle to endAngle is a positive multiple
+// of 2π. The two angles are float32, so a caller that builds the end angle from the start angle
+// (e.g. start+2π) loses information twice: each endpoint is rounded to float32 independently,
+// and the turn itself may be rounded to float32 before it is added or subtracted. An exact
+// reconstruction therefore misses genuine full turns: for example, with
+// const start = 340 * math.Pi / 180, the float32 values of start and start+2π differ from 2π
+// by about 6.5e-07, and neither endpoint can be reconstructed from the other by adding or
+// subtracting a turn. Instead, the sweep is a full circle when a whole number of turns lies
+// within the range of sweeps the endpoints' rounding intervals allow. The intervals are
+// asymmetric at powers of two, where the float32 step below is half the step above, so the
+// direction matters: shrinking an over-long sweep can use only half the step below the higher
+// endpoint and half the step above the lower one, and growing a short sweep uses the opposite
+// pair. That is what separates the cases: the 340° remainder (6.5e-07) is inside its interval,
+// while the partial arcs at large angles (1_000_006.375, remainder 0.092; and the sweep ending
+// exactly at 1<<20, remainder 0.0918) are outside theirs and stay partial arcs. Each turn
+// value is compared directly against the interval, both the exact turn and the turn as a
+// float32 constant, since a caller may have built the end angle from either: adding a
+// separate tolerance for the float32 turn would accept partial arcs whose interval contains
+// neither value, for example start = float32(0.001) with end one float32 step below
+// start+2π, whose largest consistent sweep (6.2831851711) is below both 2π (6.2831853072)
+// and float32(2π) (6.2831854820). The price of this check is that a partial sweep within
+// the rounding error of a full turn is indistinguishable from a full turn and is treated as
+// one; at ordinary angles that is under a microradian, and at very large angles the float32
+// grid is too coarse to tell them apart. The direction does not matter for this check: a
+// full turn is a full circle in either direction, and dir only controls traversal in
+// addArcOrCircle.
+func isFullCircleSweep(startAngle, endAngle float32) bool {
+	lo := min(startAngle, endAngle)
+	hi := max(startAngle, endAngle)
+	sweep := float64(hi) - float64(lo)
+	n := math.Round(sweep / (2 * math.Pi))
+	if n < 1 {
+		return false
+	}
+	// The range of sweeps the endpoints' rounding intervals allow.
+	sweepLo := sweep - (float32StepDown(hi)+float32StepUp(lo))/2
+	sweepHi := sweep + (float32StepUp(hi)+float32StepDown(lo))/2
+	// A full circle when a whole number of turns lies within that range, either the exact
+	// turn or the turn as a float32 constant.
+	turn := n * 2 * math.Pi
+	if turn >= sweepLo && turn <= sweepHi {
+		return true
+	}
+	turn32 := float64(float32(turn))
+	return turn32 >= sweepLo && turn32 <= sweepHi
+}
+
+// float32StepUp returns the spacing from x to the next float32 value above it.
+func float32StepUp(x float32) float64 {
+	return float64(math.Nextafter32(x, math.MaxFloat32)) - float64(x)
+}
+
+// float32StepDown returns the spacing from x to the next float32 value below it.
+func float32StepDown(x float32) float64 {
+	return float64(x) - float64(math.Nextafter32(x, -math.MaxFloat32))
 }
 
 func (p *Path) addArc(x, y, radius float64, startAngle, endAngle float32, dir Direction) {
+	p.addArcOrCircle(x, y, radius, startAngle, endAngle, dir, false)
+}
+
+// addArcOrCircle adds an arc to the path.
+// If fullCircle is true, the arc is a full circle, even if the angles do not differ by exactly a multiple of 2π.
+func (p *Path) addArcOrCircle(x, y, radius float64, startAngle, endAngle float32, dir Direction, fullCircle bool) {
 	if radius == 0 {
 		p.lineTo(x, y)
 		return
@@ -624,7 +689,8 @@ func (p *Path) addArc(x, y, radius float64, startAngle, endAngle float32, dir Di
 		da = float64(startAngle - endAngle)
 	}
 
-	if da == 0 && origStartAngle != origEndAngle {
+	// A sweep slightly bigger than 2π must not be reduced to a tiny arc.
+	if fullCircle || da == 0 && origStartAngle != origEndAngle {
 		da = 2 * math.Pi
 		if dir == Clockwise {
 			endAngle = startAngle + 2*math.Pi

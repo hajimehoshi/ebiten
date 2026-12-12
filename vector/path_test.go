@@ -466,6 +466,197 @@ func TestArcHugeAngle(t *testing.T) {
 	}
 }
 
+func TestArcFullCircle(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// The sum of a float32 angle and 2π is rounded, so the difference of the two angles can be
+	// slightly smaller or bigger than 2π. The arc must be a full circle in either case.
+	for _, turns := range []int{1, 2} {
+		for deg := range 360 {
+			for _, dir := range []vector.Direction{vector.Clockwise, vector.CounterClockwise} {
+				start := float32(deg) * math.Pi / 180
+				end := start + float32(turns)*2*math.Pi
+				if dir == vector.CounterClockwise {
+					start, end = end, start
+				}
+
+				var p vector.Path
+				p.Arc(cx, cy, radius, start, end, dir)
+
+				got := p.Bounds()
+				inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+				outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+				if !inner.In(got) || !got.In(outer) {
+					t.Errorf("turns: %d, start: %d [deg], dir: %d: bounds: got: %v, want: a rectangle between %v and %v", turns, deg, dir, got, inner, outer)
+				}
+			}
+		}
+	}
+}
+
+func TestArcSmallSweep(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A small sweep must not be treated as a full circle.
+	for _, dir := range []vector.Direction{vector.Clockwise, vector.CounterClockwise} {
+		start := float32(1)
+		end := math.Nextafter32(start, 2)
+		if dir == vector.CounterClockwise {
+			start, end = end, start
+		}
+
+		var p vector.Path
+		p.Arc(cx, cy, radius, start, end, dir)
+
+		if got := p.Bounds(); got.Dx() > 1 || got.Dy() > 1 {
+			t.Errorf("dir: %d: bounds: got: %v, want: a rectangle not bigger than 1x1", dir, got)
+		}
+	}
+}
+
+func TestArcPartialSweepAtLargeAngles(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A partial arc at large angles must not be treated as a full circle.
+	// 1_000_006.375 is one float32 step away from the full-turn endpoint 1_000_006.3125,
+	// so the remainder is representable and the arc is only a tiny sweep.
+	var p vector.Path
+	p.Arc(cx, cy, radius, 1_000_000, 1_000_006.375, vector.Clockwise)
+
+	if got := p.Bounds(); got.Dx() > 2 || got.Dy() > 4 {
+		t.Errorf("bounds: got: %v, want: a rectangle not bigger than 2x4", got)
+	}
+}
+
+func TestArcPartialSweepEndingAtPowerOfTwo(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A partial arc ending exactly at a power of two must not be treated as a full circle.
+	// The sweep is 6.375 radians, about 0.0918 above one turn. The float32 step below
+	// 1<<20 is 0.0625, half the step above it, so the endpoints' rounding intervals can
+	// shrink the sweep by at most 0.0625 and cannot reach a whole turn. Reproduced by
+	// Hajime Hoshi on PR #4097: this gave Bounds (50,49)-(151,151), a full circle,
+	// instead of the partial arc's (147,112)-(149,116).
+	var p vector.Path
+	p.Arc(cx, cy, radius, 1_048_569.625, 1<<20, vector.Clockwise)
+
+	if got := p.Bounds(); got.Dx() > 2 || got.Dy() > 4 {
+		t.Errorf("bounds: got: %v, want: a rectangle not bigger than 2x4", got)
+	}
+}
+
+func TestArcPartialSweepJustBelowFullTurn(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A partial arc just below a full turn must not be treated as a full circle, even
+	// though it is within the rounding error of the float32 turn constant. The largest
+	// sweep consistent with the endpoints' rounding intervals is 6.2831851711, below
+	// both 2π (6.2831853072) and float32(2π) (6.2831854820), so neither turn value lies
+	// in the interval. Reproduced by Hajime Hoshi on PR #4097: this gave Bounds
+	// (50,49)-(150,151), a full circle, instead of the partial arc's (149,100)-(150,101).
+	start := float32(0.001)
+	end := math.Nextafter32(start+2*math.Pi, 0)
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, start, end, vector.CounterClockwise)
+
+	if got := p.Bounds(); got.Dx() > 2 || got.Dy() > 4 {
+		t.Errorf("bounds: got: %v, want: a rectangle not bigger than 2x4", got)
+	}
+}
+
+func TestArcFullCircleCounterClockwise(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A counterclockwise full turn must be a full circle, even when the end angle is
+	// numerically larger than the start angle. This is the angle order from issue #3234.
+	a := float32(math.Pi / 5)
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, a, a+2*math.Pi, vector.CounterClockwise)
+
+	got := p.Bounds()
+	inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+	outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+	if !inner.In(got) || !got.In(outer) {
+		t.Errorf("bounds: got: %v, want: a rectangle between %v and %v", got, inner, outer)
+	}
+}
+
+func TestArcFullCircleCounterClockwiseSubtractedTurn(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A counterclockwise full turn built by subtracting 2π must also be a full circle.
+	// Hajime Hoshi reproduced this on macOS arm64: adding the turn back to the rounded
+	// lower endpoint does not recover the start angle, so the check must also be able
+	// to reconstruct the lower endpoint from the higher one.
+	a := float32(math.Pi / 5)
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, a, a-2*math.Pi, vector.CounterClockwise)
+
+	got := p.Bounds()
+	inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+	outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+	if !inner.In(got) || !got.In(outer) {
+		t.Errorf("bounds: got: %v, want: a rectangle between %v and %v", got, inner, outer)
+	}
+}
+
+func TestArcFullCircleUntypedConstants340Degrees(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A full turn starting at 340° must be a full circle even when both angles are untyped
+	// constants. Go rounds the start and end angles independently to float32 at the call, so
+	// neither rounded endpoint can be reconstructed from the other by adding or subtracting
+	// a turn, and an exact endpoint check misses this pair. Reproduced by Hajime Hoshi on
+	// PR #4097: Arc(100, 100, 50, start, start+2*math.Pi, Clockwise) with
+	// start = 340 * math.Pi / 180 gave Bounds (146,82)-(147,83) instead of a full circle.
+	const start = 340 * math.Pi / 180
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, start, start+2*math.Pi, vector.Clockwise)
+
+	got := p.Bounds()
+	inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+	outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+	if !inner.In(got) || !got.In(outer) {
+		t.Errorf("bounds: got: %v, want: a rectangle between %v and %v", got, inner, outer)
+	}
+}
+
 // Issue #3330
 func TestFillPathSubImage(t *testing.T) {
 	dst := ebiten.NewImage(16, 16)
