@@ -1874,9 +1874,11 @@ func wglGetExtensionsStringEXT_Available() bool {
 }
 
 func wglGetPixelFormatAttribivARB(hdc _HDC, iPixelFormat int32, iLayerPlane int32, nAttributes uint32, piAttributes *int32, piValues *int32) error {
-	// WGL_ARB_pixel_format defines only the return value and no last-error contract.
-	r, _, _ := syscall.Syscall6(procWGLGetPixelFormatAttribivARB, 6, uintptr(hdc), uintptr(iPixelFormat), uintptr(iLayerPlane), uintptr(nAttributes), uintptr(unsafe.Pointer(piAttributes)), uintptr(unsafe.Pointer(piValues)))
+	r, _, e := syscall.Syscall6(procWGLGetPixelFormatAttribivARB, 6, uintptr(hdc), uintptr(iPixelFormat), uintptr(iLayerPlane), uintptr(nAttributes), uintptr(unsafe.Pointer(piAttributes)), uintptr(unsafe.Pointer(piValues)))
 	if int32(r) == 0 {
+		if !errors.Is(e, windows.ERROR_SUCCESS) {
+			return fmt.Errorf("glfw: wglGetPixelFormatAttribivARB failed: %w", e)
+		}
 		return fmt.Errorf("glfw: wglGetPixelFormatAttribivARB failed")
 	}
 	return nil
@@ -1908,9 +1910,11 @@ func wglShareLists(unnamedParam1 _HGLRC, unnamedParam2 _HGLRC) error {
 }
 
 func wglSwapIntervalEXT(interval int32) error {
-	// WGL_EXT_swap_control defines only the return value and no last-error contract.
-	r, _, _ := syscall.Syscall(procWGLSwapIntervalEXT, 1, uintptr(interval), 0, 0)
+	r, _, e := syscall.Syscall(procWGLSwapIntervalEXT, 1, uintptr(interval), 0, 0)
 	if int32(r) == 0 {
+		if !errors.Is(e, windows.ERROR_SUCCESS) {
+			return fmt.Errorf("glfw: wglSwapIntervalEXT failed: %w", e)
+		}
 		return fmt.Errorf("glfw: wglSwapIntervalEXT failed")
 	}
 	return nil
