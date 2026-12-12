@@ -107,6 +107,16 @@ func putImagesOnSourceBackend() {
 	imagesToPutOnSourceBackend.clear()
 }
 
+type backendType uint8
+
+const (
+	backendTypeSource backendType = iota
+	backendTypeDestination
+
+	// backendTypeIsolatedDestination is reserved for destinations moved repeatedly due to source conflicts.
+	backendTypeIsolatedDestination
+)
+
 // backend is a big texture atlas that can have multiple images.
 // backend is a texture in GPU.
 type backend struct {
@@ -123,13 +133,7 @@ type backend struct {
 	// screen indicates whether this backend is used as a screen image or not.
 	screen bool
 
-	// source reports whether this backend is mainly used a rendering source, but this is not 100%.
-	//
-	// If a non-source (destination) image is used as a source many times,
-	// the image's backend might be turned into a source backend to optimize draw calls.
-	//
-	// source is always false when the image type is not ImageTypeRegular.
-	source bool
+	typ backendType
 
 	// sourceInThisFrame reports whether this backend is used as a source in this frame.
 	// sourceInThisFrame is reset every frame.
@@ -290,6 +294,7 @@ type imageImpl struct {
 
 	backend                   *backend
 	backendCreatedInThisFrame bool
+	relocatedFromSource       bool
 
 	node *packing.Node
 
@@ -342,7 +347,7 @@ func (i *Image) isOnSourceBackend() bool {
 	if i.backend == nil {
 		return false
 	}
-	return i.backend.source
+	return i.backend.typ == backendTypeSource
 }
 
 func (i *Image) resetUsedAsSourceCount() {
@@ -365,14 +370,7 @@ func (i *Image) ensureIsolatedFromSource(backends []*backend) {
 	imagesUsedAsDestination.add(i)
 
 	if i.backend == nil {
-		// `sourceInThisFrame` of `backends` should be true, so `backends` should be in `bs`.
-		var bs []*backend
-		for _, b := range theBackends {
-			if b.sourceInThisFrame {
-				bs = append(bs, b)
-			}
-		}
-		i.allocate(bs, false)
+		i.allocate(backendTypeDestination)
 		i.backendCreatedInThisFrame = true
 		return
 	}
@@ -381,24 +379,19 @@ func (i *Image) ensureIsolatedFromSource(backends []*backend) {
 		return
 	}
 
-	// Check if i has the same backend as the given backends.
-	if !slices.ContainsFunc(backends, func(b *backend) bool {
-		return i.backend == b
-	}) {
+	if !slices.Contains(backends, i.backend) {
 		return
 	}
 
-	newI := NewImage(i.width, i.height, i.imageType)
-
-	// Call allocate explicitly in order to have an isolated backend from the specified backends.
-	// `sourceInThisFrame` of `backends` should be true, so `backends` should be in `bs`.
-	bs := []*backend{i.backend}
-	for _, b := range theBackends {
-		if b.sourceInThisFrame {
-			bs = append(bs, b)
-		}
+	// After the first move, the image can still batch with new destinations.
+	// After another conflict, keep new destinations off its page so that
+	// drawing from each of them doesn't copy the entire image again (#4092).
+	typ := backendTypeDestination
+	if i.relocatedFromSource {
+		typ = backendTypeIsolatedDestination
 	}
-	newI.allocate(bs, false)
+	newI := NewImage(i.width, i.height, i.imageType)
+	newI.allocate(typ)
 
 	w, h := float32(i.width), float32(i.height)
 	vs := make([]float32, 4*graphics.VertexFloatCount)
@@ -409,11 +402,12 @@ func (i *Image) ensureIsolatedFromSource(backends []*backend) {
 
 	newI.drawTriangles([graphics.ShaderSrcImageCount]*Image{i}, vs, is, graphicsdriver.BlendCopy, dr, [graphics.ShaderSrcImageCount]image.Rectangle{sr}, NearestFilterShader, nil)
 	newI.moveTo(i)
+	i.relocatedFromSource = true
 }
 
 func (i *Image) putOnSourceBackend() {
 	if i.backend == nil {
-		i.allocate(nil, true)
+		i.allocate(backendTypeSource)
 		return
 	}
 
@@ -430,7 +424,7 @@ func (i *Image) putOnSourceBackend() {
 	}
 
 	newI := NewImage(i.width, i.height, ImageTypeRegular)
-	newI.allocate(nil, true)
+	newI.allocate(backendTypeSource)
 
 	w, h := float32(i.width), float32(i.height)
 	vs := make([]float32, 4*graphics.VertexFloatCount)
@@ -510,9 +504,8 @@ func (i *Image) drawTriangles(srcs [graphics.ShaderSrcImageCount]*Image, vertice
 			continue
 		}
 		if src.backend == nil {
-			// It is possible to specify i.backend as a forbidden backend, but this might prevent a good allocation for a source image.
-			// If the backend becomes the same as i's, i's backend will be changed at ensureIsolatedFromSource.
-			src.allocate(nil, src.imageType == ImageTypeRegular)
+			// ensureIsolatedFromSource moves the destination if it shares the source's backend.
+			src.allocateAsSource()
 		}
 		backends = append(backends, src.backend)
 		src.backend.sourceInThisFrame = true
@@ -608,7 +601,7 @@ func (i *Image) writePixels(pix []byte, region image.Rectangle) {
 			return
 		}
 		// Allocate as a source as this image will likely be used as a source.
-		i.allocate(nil, i.imageType == ImageTypeRegular)
+		i.allocateAsSource()
 	}
 
 	r := i.regionWithPadding()
@@ -750,6 +743,7 @@ func (i *imageImpl) deallocateImpl() {
 
 	i.usedAsSourceCount = 0
 	i.usedAsDestinationCount = 0
+	i.relocatedFromSource = false
 
 	if i.backend == nil {
 		// Not allocated yet.
@@ -820,7 +814,15 @@ func (i *imageImpl) cleanup() {
 	})
 }
 
-func (i *Image) allocate(forbiddenBackends []*backend, asSource bool) {
+func (i *Image) allocateAsSource() {
+	if i.imageType == ImageTypeRegular {
+		i.allocate(backendTypeSource)
+	} else {
+		i.allocate(backendTypeDestination)
+	}
+}
+
+func (i *Image) allocate(typ backendType) {
 	if i.backend != nil {
 		panic("atlas: the image is already allocated")
 	}
@@ -828,7 +830,7 @@ func (i *Image) allocate(forbiddenBackends []*backend, asSource bool) {
 	i.cleanup = runtime.AddCleanup(i, (*imageImpl).cleanup, i.imageImpl)
 
 	if i.imageType == ImageTypeScreen {
-		if asSource {
+		if typ == backendTypeSource {
 			panic("atlas: a screen image cannot be created as a source")
 		}
 		// A screen image doesn't have a padding.
@@ -837,6 +839,7 @@ func (i *Image) allocate(forbiddenBackends []*backend, asSource bool) {
 			height:       i.height,
 			backendImage: graphicscommand.NewImage(i.width, i.height, true, ""),
 			screen:       true,
+			typ:          backendTypeDestination,
 		}
 		i.backend.clear(image.Rect(0, 0, i.width, i.height))
 		theBackends = append(theBackends, i.backend)
@@ -855,7 +858,7 @@ func (i *Image) allocate(forbiddenBackends []*backend, asSource bool) {
 			width:        wp,
 			height:       hp,
 			backendImage: graphicscommand.NewImage(wp, hp, false, ""),
-			source:       asSource,
+			typ:          typ,
 		}
 		i.backend.clear(image.Rect(0, 0, wp, hp))
 		theBackends = append(theBackends, i.backend)
@@ -863,15 +866,13 @@ func (i *Image) allocate(forbiddenBackends []*backend, asSource bool) {
 	}
 
 	// Check if an existing backend is available.
-loop:
 	for _, b := range theBackends {
-		if b.source != asSource {
+		if b.typ != typ {
 			continue
 		}
-		for _, bb := range forbiddenBackends {
-			if b == bb {
-				continue loop
-			}
+		// drawTriangles marks all source backends before allocating the destination.
+		if typ != backendTypeSource && b.sourceInThisFrame {
+			continue
 		}
 
 		if n, ok := b.tryAlloc(wp, hp); ok {
@@ -882,7 +883,7 @@ loop:
 	}
 
 	var width, height int
-	if asSource {
+	if typ == backendTypeSource {
 		width, height = minSourceSize, minSourceSize
 	} else {
 		width, height = minDestinationSize, minDestinationSize
@@ -908,7 +909,7 @@ loop:
 		height:       height,
 		backendImage: graphicscommand.NewImage(width, height, false, ""),
 		page:         page,
-		source:       asSource,
+		typ:          typ,
 	}
 	b.clear(image.Rect(0, 0, width, height))
 	theBackends = append(theBackends, b)

@@ -70,6 +70,12 @@ func (i *Image) IsOnSourceBackendForTesting() bool {
 	return i.isOnSourceBackend()
 }
 
+func (i *Image) SharesBackendForTesting(other *Image) bool {
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
+	return i.backend != nil && i.backend == other.backend
+}
+
 func (i *Image) EnsureIsolatedFromSourceForTesting(backends []*backend) {
 	theLocks.lockBackends()
 	defer theLocks.unlockBackends()

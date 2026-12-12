@@ -157,6 +157,33 @@ func TestEnsureIsolatedFromSourceBackend(t *testing.T) {
 	img4.DrawTriangles([graphics.ShaderSrcImageCount]*atlas.Image{img3}, vs, is, graphicsdriver.BlendCopy, dr, [graphics.ShaderSrcImageCount]image.Rectangle{sr}, atlas.NearestFilterShader, nil)
 }
 
+// Issue #4092
+func TestRepeatedDestinationRelocation(t *testing.T) {
+	const size = 16
+	r := image.Rect(0, 0, size, size)
+	draw := func(dst, src *atlas.Image) {
+		vs := quadVertices(size, size, 0, 0, 1)
+		dst.DrawTriangles([graphics.ShaderSrcImageCount]*atlas.Image{src}, vs, graphics.QuadIndices(), graphicsdriver.BlendCopy, r, [graphics.ShaderSrcImageCount]image.Rectangle{r}, atlas.NearestFilterShader, nil)
+	}
+	src := atlas.NewImage(size, size, atlas.ImageTypeRegular)
+	defer src.Deallocate()
+	dst := atlas.NewImage(size, size, atlas.ImageTypeRegular)
+	defer dst.Deallocate()
+	draw(dst, src)
+
+	// After one move, dst can still batch with fresh images. After a second
+	// move, drawing from another fresh image should no longer displace dst.
+	for moves := range 3 {
+		tmp := atlas.NewImage(size, size, atlas.ImageTypeRegular)
+		draw(tmp, src)
+		if got, want := dst.SharesBackendForTesting(tmp), moves < 2; got != want {
+			t.Errorf("after %d moves, sharing a backend with a fresh image: got %t, want %t", moves, got, want)
+		}
+		draw(dst, tmp)
+		tmp.Deallocate()
+	}
+}
+
 func TestReputOnSourceBackend(t *testing.T) {
 	const size = 16
 
