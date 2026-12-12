@@ -191,6 +191,22 @@ func exprMustEvaluate(e shaderir.Expr) bool {
 	return false
 }
 
+// checkIntConstRangeInExpr reports an error at pos for every integer constant in e that does not fit in a 32-bit
+// integer, as checkIntConstRangeInStmts does for the constants that reach the generated statements. An operand
+// that lowering discards never reaches those statements, so it must be checked here before it is dropped.
+func (cs *compileState) checkIntConstRangeInExpr(pos token.Pos, e shaderir.Expr) bool {
+	ok := true
+	if e.Type == shaderir.NumberExpr {
+		ok = cs.checkIntConstRange(pos, e.Const)
+	}
+	for _, sub := range e.Exprs {
+		if !cs.checkIntConstRangeInExpr(pos, sub) {
+			ok = false
+		}
+	}
+	return ok
+}
+
 // lowerIntBinaryOp returns an expression for the integer operation x op y, where x and y have the integer types
 // xt and yt, and the statements that must precede the expression. op must be one of Div, ModOp, LeftShift and
 // RightShift. yt is a scalar int, or the same vector type as xt, or xt is a scalar int and yt is a vector (int /
@@ -215,6 +231,9 @@ func (cs *compileState) lowerIntBinaryOp(block *block, pos token.Pos, tok token.
 						var ss []shaderir.Stmt
 						_, ss = cs.temporary(block, x, xt)
 						stmts = append(stmts, ss...)
+					} else if !cs.checkIntConstRangeInExpr(pos, x) {
+						// x is discarded below, so the range check on the statements would never see its constants.
+						return shaderir.Expr{}, nil, false
 					}
 					// Keep the lowered zero a runtime value so an enclosing division follows the
 					// runtime zero-divisor rule rather than rejecting the shader with a constant

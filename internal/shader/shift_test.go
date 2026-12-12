@@ -310,6 +310,67 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	})
 }
 
+// TestCompileConstShiftChecksDiscardedOperand checks that a left shift by an out-of-range constant, whose
+// left-hand side is discarded by the lowering, still rejects an integer constant that does not fit in an int
+// in that operand. The statement-level range check never sees a discarded operand (#4119).
+func TestCompileConstShiftChecksDiscardedOperand(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"define", "r := (X + (1 << 40)) << 40"},
+		{"assign", "r := X; r = (X + (1 << 40)) << 40"},
+		{"decimal literal", "r := (X * 1099511627776) << 40"},
+		{"nested divisor", "r := X / ((X + (1 << 40)) << 40)"},
+		{"nested operand", "r := ((X + (1 << 40)) << 40) << 1"},
+		{"nested op-assign", "r := X; r <<= (X + (1 << 40)) << 40"},
+		// The operand is kept in a temporary, so its statements are checked as before.
+		{"evaluated operand", "r := (f() + (1 << 40)) << 40"},
+		// A right shift keeps its operand.
+		{"right shift", "r := (X + (1 << 40)) >> 40"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := fmt.Sprintf(`//kage:unit pixels
+
+package main
+
+var X int
+
+func f() int {
+	return 7
+}
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	%s
+	return vec4(float(r))
+}`, c.body)
+			_, err := graphics.CompileShader([]byte(src))
+			if err == nil || !strings.Contains(err.Error(), "constant 1099511627776 overflows int") {
+				t.Errorf("Compile must reject the overflowing constant in the shifted operand, but got %v", err)
+			}
+		})
+	}
+
+	t.Run("in-range operand is still folded", func(t *testing.T) {
+		src := `//kage:unit pixels
+
+package main
+
+var X int
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	r := (X + 1) << 40
+	s := X
+	s <<= 40
+	return vec4(float(r + s))
+}`
+		if _, err := graphics.CompileShader([]byte(src)); err != nil {
+			t.Errorf("Compile must succeed but returned %v", err)
+		}
+	})
+}
+
 // TestCompileDerivativeBeforeLoweredGuard checks that derivatives in the left-hand side of a
 // lowered division, remainder, or shift are evaluated before the generated selection condition.
 func TestCompileDerivativeBeforeLoweredGuard(t *testing.T) {
