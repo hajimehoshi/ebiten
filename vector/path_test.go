@@ -561,6 +561,30 @@ func TestArcPartialSweepEndingAtPowerOfTwo(t *testing.T) {
 	}
 }
 
+func TestArcPartialSweepJustBelowFullTurn(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// A partial arc just below a full turn must not be treated as a full circle, even
+	// though it is within the rounding error of the float32 turn constant. The largest
+	// sweep consistent with the endpoints' rounding intervals is 6.2831851711, below
+	// both 2π (6.2831853072) and float32(2π) (6.2831854820), so neither turn value lies
+	// in the interval. Reproduced by Hajime Hoshi on PR #4097: this gave Bounds
+	// (50,49)-(150,151), a full circle, instead of the partial arc's (149,100)-(150,101).
+	start := float32(0.001)
+	end := math.Nextafter32(start+2*math.Pi, 0)
+
+	var p vector.Path
+	p.Arc(cx, cy, radius, start, end, vector.CounterClockwise)
+
+	if got := p.Bounds(); got.Dx() > 2 || got.Dy() > 4 {
+		t.Errorf("bounds: got: %v, want: a rectangle not bigger than 2x4", got)
+	}
+}
+
 func TestArcFullCircleCounterClockwise(t *testing.T) {
 	const (
 		cx     = 100
