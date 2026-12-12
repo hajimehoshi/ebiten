@@ -78,9 +78,8 @@ type _RECT struct {
 }
 
 var (
-	imm32    = windows.NewLazySystemDLL("imm32.dll")
-	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
-	user32   = windows.NewLazySystemDLL("user32.dll")
+	imm32  = windows.NewLazySystemDLL("imm32.dll")
+	user32 = windows.NewLazySystemDLL("user32.dll")
 
 	procImmAssociateContext      = imm32.NewProc("ImmAssociateContext")
 	procImmGetCompositionStringW = imm32.NewProc("ImmGetCompositionStringW")
@@ -92,20 +91,7 @@ var (
 	procGetActiveWindow   = user32.NewProc("GetActiveWindow")
 	procSetWindowLongW    = user32.NewProc("SetWindowLongW")    // 32-Bit Windows version.
 	procSetWindowLongPtrW = user32.NewProc("SetWindowLongPtrW") // 64-Bit Windows version.
-
-	procSetLastError = kernel32.NewProc("SetLastError")
 )
-
-// clearLastError clears the calling thread's last-error information. Some Win32
-// functions return zero both for a legitimate value and on failure, and such
-// functions do not clear the last error on success. The prescribed way to tell
-// the two apart is to clear the last error before the call and read it after.
-// The caller must pin its goroutine to the OS thread across the clear and the
-// call, since the last-error slot is per-thread and a goroutine can move to
-// another thread between the two Proc.Call invocations.
-func clearLastError() {
-	_, _, _ = procSetLastError.Call(0)
-}
 
 func _CallWindowProcW(lpPrevWndFunc uintptr, hWnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	r, _, _ := procCallWindowProcW.Call(lpPrevWndFunc, hWnd, uintptr(msg), wParam, lParam)
@@ -193,11 +179,7 @@ func _SetWindowLongPtrW(hWnd windows.HWND, nIndex int32, dwNewLong uintptr) (uin
 		// 32-Bit Windows.
 		p = procSetWindowLongW
 	}
-	// The previous value can legitimately be 0, and SetWindowLongPtrW does not
-	// clear the last error on success.
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	clearLastError()
+	// The previous value can legitimately be 0.
 	h, _, e := p.Call(uintptr(hWnd), uintptr(nIndex), dwNewLong)
 	if h == 0 && !errors.Is(e, windows.ERROR_SUCCESS) {
 		return 0, fmt.Errorf("textinput: SetWindowLongPtrW failed: %w", e)
