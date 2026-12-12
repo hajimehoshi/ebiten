@@ -15,12 +15,18 @@
 package metal_test
 
 import (
+	"fmt"
+	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
 
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal/mtl"
+	"github.com/hajimehoshi/ebiten/v2/internal/legacyshader"
 	"github.com/hajimehoshi/ebiten/v2/internal/shaderir"
+	"github.com/hajimehoshi/ebiten/v2/internal/shaderprecomp"
 )
 
 func arrayType(main shaderir.BasicType, length int) shaderir.Type {
@@ -138,5 +144,128 @@ func TestTakeUnusedBuffer(t *testing.T) {
 		if got != want {
 			t.Errorf("selected length = %d, want %d", got, want)
 		}
+	}
+}
+
+func compileTestShaderIR(t *testing.T, extraComment string) *shaderir.Program {
+	t.Helper()
+	src := fmt.Sprintf(`//kage:unit pixels
+%s
+package main
+
+func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
+	return color
+}
+`, extraComment)
+	ir, _, err := legacyshader.CompileShader([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ir
+}
+
+func TestNewShader(t *testing.T) {
+	ir := compileTestShaderIR(t, "")
+	device, err := mtl.CreateSystemDefaultDevice()
+	if err != nil {
+		t.Skipf("Metal device unavailable: %v", err)
+	}
+
+	s, err := metal.NewShader(1, &metal.Graphics{}, device, ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Dispose()
+
+	if err := metal.AwaitShaderInitialization(s); err != nil {
+		t.Fatal(err)
+	}
+	vs, fs := metal.ShaderFunctions(s)
+	if vs == (mtl.Function{}) || fs == (mtl.Function{}) {
+		t.Fatalf("expected non-zero shader functions, got vs=%v, fs=%v", vs, fs)
+	}
+
+	// A second await must return the cached result without blocking.
+	if err := metal.AwaitShaderInitialization(s); err != nil {
+		t.Fatal(err)
+	}
+
+	rps1, err := metal.ShaderRenderPipelineState(s, device, graphicsdriver.BlendSourceOver, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rps1 == (mtl.RenderPipelineState{}) {
+		t.Fatal("expected non-zero RenderPipelineState")
+	}
+
+	// A second RenderPipelineState with the same key must return the cached state without hanging.
+	rps2, err := metal.ShaderRenderPipelineState(s, device, graphicsdriver.BlendSourceOver, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rps2 != rps1 {
+		t.Errorf("second RenderPipelineState = %v, want cached %v", rps2, rps1)
+	}
+
+	// A different blend must yield a new pipeline state.
+	rps3, err := metal.ShaderRenderPipelineState(s, device, graphicsdriver.BlendCopy, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rps3 == (mtl.RenderPipelineState{}) {
+		t.Fatal("expected non-zero RenderPipelineState for BlendCopy")
+	}
+	if rps3 == rps1 {
+		t.Errorf("RenderPipelineState for BlendCopy matched BlendSourceOver: %v", rps3)
+	}
+}
+
+func TestNewShaderDisposeImmediately(t *testing.T) {
+	device, err := mtl.CreateSystemDefaultDevice()
+	if err != nil {
+		t.Skipf("Metal device unavailable: %v", err)
+	}
+
+	ir := compileTestShaderIR(t, "")
+	s, err := metal.NewShader(1, &metal.Graphics{}, device, ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Dispose()
+}
+
+var invalidShaderCounter atomic.Int64
+
+func TestNewShaderInitError(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skipf("precompiled macOS Metal library test requires macOS (GOOS=%s)", runtime.GOOS)
+	}
+	n := invalidShaderCounter.Add(1)
+	ir := compileTestShaderIR(t, fmt.Sprintf("// metal_test invalid precomp %d", n))
+
+	device, err := mtl.CreateSystemDefaultDevice()
+	if err != nil {
+		t.Skipf("Metal device unavailable: %v", err)
+	}
+
+	shaderprecomp.RegisterMetalLibraryForMacOS(ir.SourceID, []byte("invalid metallib"))
+
+	s, err := metal.NewShader(1, &metal.Graphics{}, device, ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Dispose()
+
+	err1 := metal.AwaitShaderInitialization(s)
+	if err1 == nil {
+		t.Fatal("expected initialization error for invalid precompiled Metal library, got nil")
+	}
+
+	// Subsequent awaits and RenderPipelineState calls must return the cached error without hanging.
+	if err2 := metal.AwaitShaderInitialization(s); err2 != err1 {
+		t.Errorf("second AwaitShaderInitialization error = %v, want %v", err2, err1)
+	}
+	if _, err3 := metal.ShaderRenderPipelineState(s, device, graphicsdriver.BlendSourceOver, false); err3 != err1 {
+		t.Errorf("RenderPipelineState error = %v, want %v", err3, err1)
 	}
 }
