@@ -15,6 +15,8 @@
 package chunk_test
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -383,5 +385,22 @@ func TestChunks_FallbackAbsorbsExtend(t *testing.T) {
 	// absorbed combining mark.
 	if want := chunk.FallbackBytes + 1 + len("\u0301"); got[0].End != want {
 		t.Errorf("first chunk ends at %d, want %d", got[0].End, want)
+	}
+}
+
+func TestChunksIgnoreTextAfterLineBreak(t *testing.T) {
+	const prefix = "Wait. "
+	const suffix = "apple pie"
+	want := chunk.AppendChunks(nil, prefix, 0)
+	if len(want) != 2 {
+		t.Fatalf("first-line chunks: %v, want two chunks", want)
+	}
+	for _, lineBreak := range []string{"\n", "\u2028"} {
+		t.Run(fmt.Sprintf("%q", lineBreak), func(t *testing.T) {
+			got := chunk.AppendChunks(nil, prefix+lineBreak+suffix, 0)
+			if !slices.Equal(got, want) {
+				t.Errorf("chunks: got %v, want first-line chunks %v", got, want)
+			}
+		})
 	}
 }
