@@ -270,6 +270,13 @@ func (s *openGLState) setVertices(context *context, vertices []float32, indices 
 	}
 	context.ctx.BindVertexArray(s.vertexArray)
 
+	// Orphan the buffers before uploading. Otherwise a driver might copy or synchronize the whole buffer,
+	// which has the size of the largest upload so far, on every BufferSubData (#4111).
+	// A buffer created just now already has fresh storage.
+	// On browsers, BufferData fills the new storage with zeros, which costs more than it saves.
+	orphanArrayBuffer := runtime.GOOS != "js"
+	orphanElementArrayBuffer := runtime.GOOS != "js"
+
 	if size := len(vertices) * int(unsafe.Sizeof(vertices[0])); s.arrayBufferSizeInBytes < size {
 		if s.arrayBuffer != 0 {
 			context.ctx.DeleteBuffer(uint32(s.arrayBuffer))
@@ -282,6 +289,8 @@ func (s *openGLState) setVertices(context *context, vertices []float32, indices 
 
 		// Reenable the array buffer layout explicitly after resetting the array buffer.
 		theArrayBufferLayout.enable(context)
+
+		orphanArrayBuffer = false
 	}
 
 	if size := len(indices) * int(unsafe.Sizeof(indices[0])); s.elementArrayBufferSizeInBytes < size {
@@ -293,13 +302,14 @@ func (s *openGLState) setVertices(context *context, vertices []float32, indices 
 		// newElementArrayBuffer calls BindBuffer.
 		s.elementArrayBuffer = context.newElementArrayBuffer(newSize)
 		s.elementArrayBufferSizeInBytes = newSize
+
+		orphanElementArrayBuffer = false
 	}
 
-	// Orphan the buffers before uploading. Otherwise a driver might copy or synchronize the whole buffer,
-	// which has the size of the largest upload so far, on every BufferSubData (#4111).
-	// On browsers, BufferData fills the new storage with zeros, which costs more than it saves.
-	if runtime.GOOS != "js" {
+	if orphanArrayBuffer {
 		context.ctx.BufferInit(gl.ARRAY_BUFFER, s.arrayBufferSizeInBytes, gl.DYNAMIC_DRAW)
+	}
+	if orphanElementArrayBuffer {
 		context.ctx.BufferInit(gl.ELEMENT_ARRAY_BUFFER, s.elementArrayBufferSizeInBytes, gl.DYNAMIC_DRAW)
 	}
 
