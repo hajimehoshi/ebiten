@@ -252,8 +252,9 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	}
 }
 
-// TestCompileShortCircuitIntDivMod checks that lowering an integer division or shift on the
-// right-hand side of && or || keeps operand evaluation inside the short-circuited branch.
+// TestCompileShortCircuitIntDivMod checks that && and || lower to short-circuiting if-statements across
+// all backends (including DirectX/HLSL, where && and || can evaluate both sides), keeping right-hand
+// operands such as array bounds-checked reads and lowered integer operations inside the guarded branch.
 func TestCompileShortCircuitIntDivMod(t *testing.T) {
 	cases := []struct {
 		name string
@@ -262,7 +263,13 @@ func TestCompileShortCircuitIntDivMod(t *testing.T) {
 		{"&& divisor", "i >= 0 && i < len(a) && 8/a[i] > 0"},
 		{"|| divisor", "i < 0 || i >= len(a) || 8/a[i] > 0"},
 		{"&& dividend", "i >= 0 && i < len(a) && a[i]/N > 0"},
+		{"&& const divisor", "i >= 0 && i < len(a) && a[i]/2 > 0"},
+		{"|| const divisor", "i < 0 || i >= len(a) || a[i]/2 > 0"},
+		{"&& index only", "i >= 0 && i < len(a) && a[i] > 0"},
+		{"&& call", "i >= 0 && i < len(a) && f(a[i]) > 0"},
 		{"nested && ||", "(i >= 0 && i < len(a) && 8/a[i] > 0) || (i >= 1 && i < len(a) && 8/a[i] < 0)"},
+		{"false && rhs", "false && a[i]/2 > 0"},
+		{"true || rhs", "true || a[i]/2 > 0"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -271,6 +278,10 @@ func TestCompileShortCircuitIntDivMod(t *testing.T) {
 package main
 
 var N int
+
+func f(v int) int {
+	return v + 1
+}
 
 func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	a := [4]int{1, 2, 3, 4}
@@ -282,6 +293,9 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 }`, c.cond)
 			_, outputs := compileShaderBackends(t, src)
 			for _, o := range outputs {
+				if strings.Contains(o.shader, "&&") || strings.Contains(o.shader, "||") {
+					t.Errorf("%s must lower && and || to if-statements, but got:\n%s", o.name, o.shader)
+				}
 				ifIdx := strings.Index(o.shader, "if (")
 				readIdx := strings.Index(o.shader, "[l")
 				if ifIdx < 0 || readIdx < 0 || readIdx < ifIdx {
@@ -290,6 +304,26 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 			}
 		})
 	}
+
+	t.Run("constant && and || still fold", func(t *testing.T) {
+		src := `//kage:unit pixels
+
+package main
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	const ok = (1 < 2 && 3 < 4) || false
+	if ok {
+		return vec4(1)
+	}
+	return vec4(0)
+}`
+		_, outputs := compileShaderBackends(t, src)
+		for _, o := range outputs {
+			if strings.Contains(o.shader, "&&") || strings.Contains(o.shader, "||") {
+				t.Errorf("%s must constant-fold && and ||, but got:\n%s", o.name, o.shader)
+			}
+		}
+	})
 
 	t.Run("overflow inside short-circuited rhs still errors", func(t *testing.T) {
 		src := `//kage:unit pixels
@@ -300,6 +334,24 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	a := [4]int{1, 2, 3, 4}
 	i := int(src0Pos.x)
 	if i >= 0 && (1<<40)/a[i] > 0 {
+		return vec4(1)
+	}
+	return vec4(0)
+}`
+		if _, err := graphics.CompileShader([]byte(src)); err == nil {
+			t.Errorf("Compile must fail on overflowing constant inside short-circuited rhs")
+		}
+	})
+
+	t.Run("overflow inside non-stmt short-circuited rhs still errors", func(t *testing.T) {
+		src := `//kage:unit pixels
+
+package main
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
+	a := [4]int{1, 2, 3, 4}
+	i := int(src0Pos.x)
+	if i >= 0 && (a[i]+(1<<40))/2 > 0 {
 		return vec4(1)
 	}
 	return vec4(0)

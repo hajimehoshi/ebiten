@@ -330,8 +330,8 @@ func (cs *compileState) parseBinaryExpr(b *block, fname string, e *ast.BinaryExp
 	rhsTargetBlock := b
 	if shortCircuit {
 		// Reserve the result variable before creating rhsBlock so its LocalVarIndexOffset
-		// accounts for it, and evaluate e.Y in a child block so any statements it emits stay
-		// guarded by the short-circuit condition.
+		// accounts for it, and evaluate e.Y in a child block so both the right-hand side
+		// expression and any statements it emits stay guarded by the short-circuit condition.
 		tmpIdx = b.totalLocalVariableCount()
 		b.vars = append(b.vars, variable{
 			typ: shaderir.Type{Main: shaderir.Bool},
@@ -425,7 +425,10 @@ func (cs *compileState) parseBinaryExpr(b *block, fname string, e *ast.BinaryExp
 	}
 
 	if shortCircuit {
-		if len(rss) > 0 || len(rhsBlock.vars) > 0 {
+		// Rewrite every non-constant && / || (and any whose RHS emitted statements or locals)
+		// to an if-statement so short-circuiting holds on every backend, including DirectX
+		// where D3DCompile can evaluate both sides of && / ||.
+		if lhs[0].Const == nil || rhs[0].Const == nil || len(rss) > 0 || len(rhsBlock.vars) > 0 {
 			for _, v := range rhsBlock.vars {
 				rhsBlock.ir.LocalVars = append(rhsBlock.ir.LocalVars, v.typ)
 			}
