@@ -64,6 +64,9 @@ type Composer struct {
 
 	s          *session
 	inCallback bool
+
+	failedEvents     *textInputEvents
+	failedGeneration uint64
 }
 
 // SessionOptions describes the IME's view of the caret. It is returned
@@ -182,6 +185,7 @@ func (c *Composer) Update() (handled bool, err error) {
 	if c.inCallback {
 		return false, errors.New("textinput: Composer.Update must not be called from a callback")
 	}
+	c.failedEvents = nil
 	for {
 		if c.s == nil {
 			var opts *SessionOptions
@@ -224,8 +228,14 @@ func (c *Composer) Update() (handled bool, err error) {
 // The session is dropped when it ends or fails.
 func (c *Composer) drain() (handled, next bool, err error) {
 	if err = c.s.drain(); err != nil {
+		events := c.s.events
+		generation := events.queueGeneration()
 		c.s = nil
 		c.dispatchEmptyComposition()
+		// Ordinary recovery keeps the queue. A caller abandoning this target
+		// can still discard it before another session takes ownership.
+		c.failedEvents = events
+		c.failedGeneration = generation
 		return false, false, err
 	}
 
@@ -286,10 +296,15 @@ func (c *Composer) Cancel() {
 // Discard ends the current session without dispatching its pending input.
 // Unlike [Composer.Cancel], it also drops delivered but unobserved commits and
 // queued input for that target. OnComposition receives an empty composition
-// when a session was open.
+// when a session was open. Discard after an IME error also drops queued input
+// from the failed session if it still belongs to that session.
 func (c *Composer) Discard() {
 	s := c.s
 	if s == nil {
+		if c.failedEvents != nil {
+			c.failedEvents.clearQueueAfterFailure(c.failedGeneration)
+			c.failedEvents = nil
+		}
 		return
 	}
 	c.s = nil
