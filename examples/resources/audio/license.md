@@ -1,6 +1,6 @@
 # License
 
-## jab.wav
+## jab.wav / jab24.wav
 
 ```
 http://soundbible.com/995-Jab.html
@@ -8,6 +8,8 @@ http://soundbible.com/995-Jab.html
 Recorded by Mike Koenig
 Attribution 3.0: https://creativecommons.org/licenses/by/3.0/
 ```
+
+`jab24.wav` is a 24-bit PCM conversion of `jab.wav`.
 
 ## jump.ogg
 

@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"flag"
+	"fmt"
 	"image"
 	"io"
 	"log"
@@ -37,7 +38,7 @@ const (
 )
 
 var (
-	flagBitsPerSample = flag.Int("bits", 16, "bits per sample")
+	flagBitsPerSample = flag.Int("bits", 16, "bits per sample (8, 16, or 24)")
 )
 
 type Game struct {
@@ -51,12 +52,9 @@ func NewGame() (*Game, error) {
 	g := &Game{}
 
 	var err error
-	// Initialize audio context.
-	g.audioContext = audio.NewContext(sampleRate)
-
-	// In this example, embedded resource "Jab_wav" is used.
+	// In this example, an embedded WAV resource is selected by bit depth.
 	//
-	// If you want to use a wav file, open this and pass the file stream to wav.Decode.
+	// If you want to use a wav file, open this and pass the file stream to wav.DecodeF32.
 	// Note that the file should not be closed here
 	// since audio.Player manages stream state.
 	//
@@ -73,9 +71,16 @@ func NewGame() (*Game, error) {
 	switch *flagBitsPerSample {
 	case 8:
 		r = bytes.NewReader(raudio.Jab8_wav)
-	default:
+	case 16:
 		r = bytes.NewReader(raudio.Jab_wav)
+	case 24:
+		r = bytes.NewReader(raudio.Jab24_wav)
+	default:
+		return nil, fmt.Errorf("unsupported bits per sample: %d", *flagBitsPerSample)
 	}
+	// Initialize audio context.
+	g.audioContext = audio.NewContext(sampleRate)
+
 	d, err := wav.DecodeF32(r)
 	if err != nil {
 		return nil, err
