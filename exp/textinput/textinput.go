@@ -292,14 +292,6 @@ func (t *textInput) cancelSessionIfNeeded() {
 	}
 }
 
-// abandonTarget drops what the platform still holds for a cancelled session's
-// target: the IME's composition, and the queued states. Either would otherwise
-// reach the next session.
-func (t *textInput) abandonTarget() {
-	t.backend().markIMEDiscardNeeded()
-	t.events.clearQueue()
-}
-
 // queueCarryTicks is how long after a session ends the states queued since
 // still count as belonging to the next session.
 const queueCarryTicks = 2

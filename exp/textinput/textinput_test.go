@@ -443,6 +443,29 @@ func commitState(text string) textinput.TextInputState {
 	return textinput.TextInputState{Text: text, CommitKind: textinput.CommitRegular}
 }
 
+func TestComposerDiscardDropsPendingInput(t *testing.T) {
+	d := textinput.NewComposerDriver("", "")
+	var cleared bool
+	d.Composer.OnCommit = func(c *textinput.Commit) { t.Errorf("Discard delivered commit %q", c.Text()) }
+	d.Composer.OnComposition = func(c *textinput.Composition) { cleared = c.Text() == "" }
+	if !d.Send(commitState("first")) || d.Send(commitState("second")) {
+		t.Fatal("expected one delivered commit and one queued commit")
+	}
+
+	d.Composer.Discard()
+
+	if !cleared || d.SessionOpen() {
+		t.Error("Discard did not clear composition and close the session")
+	}
+	if got, ok := d.NextCommit(); ok {
+		t.Errorf("replacement session received stale commit %q", got)
+	}
+	d.Send(commitState("fresh"))
+	if got, ok := d.NextCommit(); !ok || got != "fresh" {
+		t.Errorf("replacement session delivered %q, %v; want fresh, true", got, ok)
+	}
+}
+
 func TestQueuedCommitAfterErrorReachesNextSession(t *testing.T) {
 	var ev textinput.TextInputEvents
 	ev.SetTick(func() int64 { return 1 })

@@ -162,6 +162,11 @@ func (d *DiffSender) Update() error {
 	return d.session.drain()
 }
 
+// NextCommit starts a replacement session and returns its first commit.
+func (d *ComposerDriver) NextCommit() (string, bool) {
+	return d.events.StartSessionCommit()
+}
+
 // EndByUser ends the events as the platform does for the user's dismissal.
 func (d *DiffSender) EndByUser() {
 	d.events.endByUser()
