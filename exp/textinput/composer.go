@@ -185,7 +185,6 @@ func (c *Composer) Update() (handled bool, err error) {
 	if c.inCallback {
 		return false, errors.New("textinput: Composer.Update must not be called from a callback")
 	}
-	c.failedEvents = nil
 	for {
 		if c.s == nil {
 			var opts *SessionOptions
@@ -204,6 +203,7 @@ func (c *Composer) Update() (handled bool, err error) {
 				break
 			}
 			c.s = sess
+			c.failedEvents = nil
 		}
 
 		var h, next bool
