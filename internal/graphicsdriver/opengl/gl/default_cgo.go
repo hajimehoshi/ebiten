@@ -11,6 +11,7 @@ package gl
 //
 // typedef unsigned int GLenum;
 // typedef unsigned char GLboolean;
+// typedef unsigned char GLubyte;
 // typedef unsigned int GLbitfield;
 // typedef int GLint;
 // typedef unsigned int GLuint;
@@ -316,6 +317,13 @@ package gl
 //   ((fn)(fnptr))(shader, pname, params);
 // }
 //
+// #cgo noescape glowGetString
+// #cgo nocallback glowGetString
+// static const GLubyte* glowGetString(uintptr_t fnptr, GLenum name) {
+//   typedef const GLubyte* (*fn)(GLenum name);
+//   return ((fn)(fnptr))(name);
+// }
+//
 // #cgo noescape glowGetUniformLocation
 // #cgo nocallback glowGetUniformLocation
 // static GLint glowGetUniformLocation(uintptr_t fnptr, GLuint program, const GLchar* name) {
@@ -546,6 +554,7 @@ type defaultContext struct {
 	gpGetProgramiv            C.uintptr_t
 	gpGetShaderInfoLog        C.uintptr_t
 	gpGetShaderiv             C.uintptr_t
+	gpGetString               C.uintptr_t
 	gpGetUniformLocation      C.uintptr_t
 	gpIsProgram               C.uintptr_t
 	gpLinkProgram             C.uintptr_t
@@ -806,6 +815,14 @@ func (c *defaultContext) GetShaderi(shader uint32, pname uint32) int {
 	return int(dst)
 }
 
+func (c *defaultContext) GetString(name uint32) string {
+	ret := C.glowGetString(c.gpGetString, C.GLenum(name))
+	if ret == nil {
+		return ""
+	}
+	return C.GoString((*C.char)(unsafe.Pointer(ret)))
+}
+
 func (c *defaultContext) GetUniformLocation(program uint32, name string) int32 {
 	cname := C.CString(name)
 	defer C.free(unsafe.Pointer(cname))
@@ -990,6 +1007,7 @@ func (c *defaultContext) LoadFunctions() error {
 	c.gpGetProgramiv = C.uintptr_t(g.get("glGetProgramiv"))
 	c.gpGetShaderInfoLog = C.uintptr_t(g.get("glGetShaderInfoLog"))
 	c.gpGetShaderiv = C.uintptr_t(g.get("glGetShaderiv"))
+	c.gpGetString = C.uintptr_t(g.get("glGetString"))
 	c.gpGetUniformLocation = C.uintptr_t(g.get("glGetUniformLocation"))
 	c.gpIsProgram = C.uintptr_t(g.get("glIsProgram"))
 	c.gpLinkProgram = C.uintptr_t(g.get("glLinkProgram"))

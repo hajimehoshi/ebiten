@@ -51,6 +51,7 @@ const (
 	ONE_MINUS_SRC_ALPHA        = 0x0303
 	ONE_MINUS_SRC_COLOR        = 0x0301
 	PIXEL_PACK_BUFFER          = 0x88EB
+	RENDERER                   = 0x1F01
 	RGBA                       = 0x1908
 	SCISSOR_TEST               = 0x0C11
 	SRC_ALPHA                  = 0x0302
