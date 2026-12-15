@@ -475,7 +475,10 @@ func TestArcFullCircle(t *testing.T) {
 
 	// The sum of a float32 angle and 2π is rounded, so the difference of the two angles can be
 	// slightly smaller or bigger than 2π. The arc must be a full circle in either case.
-	for _, turns := range []int{1, 2} {
+	// Five turns are included because the scaled float32 turn only differs from the
+	// float32 turn from n = 5 on: with 35° and 5 turns the scaled turn (31.4159278870)
+	// is the only turn value inside the sweep interval.
+	for _, turns := range []int{1, 2, 5} {
 		for deg := range 360 {
 			for _, dir := range []vector.Direction{vector.Clockwise, vector.CounterClockwise} {
 				start := float32(deg) * math.Pi / 180

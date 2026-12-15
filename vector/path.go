@@ -622,12 +622,17 @@ func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 // pair. That is what separates the cases: the 340° remainder (6.5e-07) is inside its interval,
 // while the partial arcs at large angles (1_000_006.375, remainder 0.092; and the sweep ending
 // exactly at 1<<20, remainder 0.0918) are outside theirs and stay partial arcs. Each turn
-// value is compared directly against the interval, both the exact turn and the turn as a
-// float32 constant, since a caller may have built the end angle from either: adding a
+// value is compared directly against the interval, the exact turn, the turn as a float32
+// constant, and the turn as built by scaling the float32 2π constant by n in float32
+// arithmetic, since a caller may have built the end angle from any of these: adding a
 // separate tolerance for the float32 turn would accept partial arcs whose interval contains
 // neither value, for example start = float32(0.001) with end one float32 step below
 // start+2π, whose largest consistent sweep (6.2831851711) is below both 2π (6.2831853072)
-// and float32(2π) (6.2831854820). The price of this check is that a partial sweep within
+// and float32(2π) (6.2831854820). The scaled turn matters because scaling rounds the
+// product a second time: for n = 5 the scaled turn (31.4159278870) is above both the exact
+// turn (31.4159265359) and the float32 turn (31.4159259796), and only the scaled turn lies
+// in the sweep interval, whose lower end is 31.4159272015. The price of this check is that
+// a partial sweep within
 // the rounding error of a full turn is indistinguishable from a full turn and is treated as
 // one; at ordinary angles that is under a microradian, and at very large angles the float32
 // grid is too coarse to tell them apart. The direction does not matter for this check: a
@@ -645,13 +650,18 @@ func isFullCircleSweep(startAngle, endAngle float32) bool {
 	sweepLo := sweep - (float32StepDown(hi)+float32StepUp(lo))/2
 	sweepHi := sweep + (float32StepUp(hi)+float32StepDown(lo))/2
 	// A full circle when a whole number of turns lies within that range, either the exact
-	// turn or the turn as a float32 constant.
+	// turn, the turn as a float32 constant, or the turn as built by scaling the float32
+	// 2π constant by n in float32 arithmetic.
 	turn := n * 2 * math.Pi
 	if turn >= sweepLo && turn <= sweepHi {
 		return true
 	}
 	turn32 := float64(float32(turn))
-	return turn32 >= sweepLo && turn32 <= sweepHi
+	if turn32 >= sweepLo && turn32 <= sweepHi {
+		return true
+	}
+	turnScaled := float64(float32(n) * float32(2*math.Pi))
+	return turnScaled >= sweepLo && turnScaled <= sweepHi
 }
 
 // float32StepUp returns the spacing from x to the next float32 value above it.
