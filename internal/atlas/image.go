@@ -150,11 +150,11 @@ type restoreInfo struct {
 	region image.Rectangle
 }
 
-func (b *backend) tryAlloc(width, height int) (*packing.Node, bool) {
+func (b *backend) tryAlloc(width, height int, maxGrowth int64) (*packing.Node, bool) {
 	if b.page == nil {
 		return nil, false
 	}
-	n := b.page.Alloc(width, height)
+	n := b.page.AllocWithMaxGrowth(width, height, maxGrowth)
 	if n == nil {
 		// The page can't be extended anymore. Return as failure.
 		return nil, false
@@ -865,23 +865,6 @@ func (i *Image) allocate(typ backendType) {
 		return
 	}
 
-	// Check if an existing backend is available.
-	for _, b := range theBackends {
-		if b.typ != typ {
-			continue
-		}
-		// drawTriangles marks all source backends before allocating the destination.
-		if typ != backendTypeSource && b.sourceInThisFrame {
-			continue
-		}
-
-		if n, ok := b.tryAlloc(wp, hp); ok {
-			i.backend = b
-			i.node = n
-			return
-		}
-	}
-
 	var width, height int
 	if typ == backendTypeSource {
 		width, height = minSourceSize, minSourceSize
@@ -900,6 +883,25 @@ func (i *Image) allocate(typ backendType) {
 			panic(fmt.Sprintf("atlas: the image being put on an atlas is too big: width: %d, height: %d", i.width, i.height))
 		}
 		height *= 2
+	}
+
+	// Prefer existing space on any eligible page before considering growth.
+	// If growth costs at least as much area as a new page, avoid the copy.
+	for _, maxGrowth := range []int64{0, int64(width)*int64(height) - 1} {
+		for _, b := range theBackends {
+			if b.typ != typ {
+				continue
+			}
+			// drawTriangles marks all source backends before allocating the destination.
+			if typ != backendTypeSource && b.sourceInThisFrame {
+				continue
+			}
+			if n, ok := b.tryAlloc(wp, hp, maxGrowth); ok {
+				i.backend = b
+				i.node = n
+				return
+			}
+		}
 	}
 
 	// Only a regular image can be put on an atlas, so every image on this page has the same padding.
