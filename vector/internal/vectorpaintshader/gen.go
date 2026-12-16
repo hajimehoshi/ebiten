@@ -22,8 +22,6 @@ import (
 	"fmt"
 	"os"
 	"text/template"
-
-	"github.com/hajimehoshi/ebiten/v2/vector/internal/vectorpaintshader"
 )
 
 func main() {
@@ -101,7 +99,10 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4, custom vec4) vec4 {
 }
 `))
 
-var coverageNames = [vectorpaintshader.CoverageCount]string{"NonZero", "EvenOdd", "Clipped"}
+// coverages are the names of the Coverage constants, not their values, so that this program does not
+// import the package it generates code for: it works without defs.go, and the compiler binds each
+// generated source to its constant.
+var coverages = []string{"NonZero", "EvenOdd", "Clipped"}
 
 // writeSource writes a constant that holds the output of t for data.
 func writeSource(w *bufio.Writer, name string, t *template.Template, data any) error {
@@ -140,10 +141,10 @@ func xmain() error {
 
 	var table bytes.Buffer
 	table.WriteString("\nvar sources = [CoverageCount][2][2]string{\n")
-	for coverage, c := range coverageNames {
-		fmt.Fprintf(&table, "\tCoverage%s: {\n", c)
+	for _, coverage := range coverages {
+		fmt.Fprintf(&table, "\tCoverage%s: {\n", coverage)
 		for _, antialias := range []bool{false, true} {
-			name := "source" + c
+			name := "source" + coverage
 			if antialias {
 				name += "AntiAlias"
 			}
@@ -153,15 +154,15 @@ func xmain() error {
 					n += "Linear"
 				}
 				if err := writeSource(w, n, tmpl, struct {
-					Coverage        vectorpaintshader.Coverage
-					CoverageEvenOdd vectorpaintshader.Coverage
-					CoverageClipped vectorpaintshader.Coverage
+					Coverage        string
+					CoverageEvenOdd string
+					CoverageClipped string
 					AntiAlias       bool
 					Linear          bool
 				}{
-					Coverage:        vectorpaintshader.Coverage(coverage),
-					CoverageEvenOdd: vectorpaintshader.CoverageEvenOdd,
-					CoverageClipped: vectorpaintshader.CoverageClipped,
+					Coverage:        coverage,
+					CoverageEvenOdd: "EvenOdd",
+					CoverageClipped: "Clipped",
 					AntiAlias:       antialias,
 					Linear:          linear,
 				}); err != nil {
