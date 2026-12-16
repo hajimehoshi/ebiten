@@ -293,11 +293,11 @@ func (c *Composer) Cancel() {
 	c.end(false)
 }
 
-// Discard ends the current session without dispatching its pending input.
-// Unlike [Composer.Cancel], it also drops delivered but unobserved commits and
-// queued input for that target. OnComposition receives an empty composition
-// when a session was open. Discard after an IME error also drops queued input
-// from the failed session if it still belongs to that session.
+// Discard ends text input for an abandoned target and drops its pending input,
+// including commits awaiting delivery. Unlike [Composer.Cancel], it does not
+// dispatch those commits. OnComposition receives an empty composition when a
+// session was open. Discard after an IME error also drops queued input from the
+// failed session if it still belongs to that session.
 func (c *Composer) Discard() {
 	s := c.s
 	if s == nil {
