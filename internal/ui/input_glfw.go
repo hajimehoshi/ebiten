@@ -375,6 +375,12 @@ func (u *glfwBackend) registerInputCallbacks() error {
 func (u *glfwBackend) updateInputStateForFrame(deviceScaleFactor float64) error {
 	s := deviceScaleFactor
 
+	// Cocoa uses points, while Windows and X11 use physical pixels.
+	if scale := dipToGLFWPixel(1, s); u.customCursorScale != scale {
+		u.customCursorScale = scale
+		u.customCursorShape.applied.Store(nil)
+	}
+
 	cx, cy, ok := u.input.takeSavedCursorPos()
 	if ok {
 		// Rare path: cursor position was saved (e.g. fullscreen transition with disabled cursor).

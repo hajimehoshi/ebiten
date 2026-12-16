@@ -258,7 +258,7 @@ func (b *noWindowSystemBackend) KeyName(key Key) string {
 	return ""
 }
 
-func (b *noWindowSystemBackend) updateIconIfNeeded() error {
+func (b *noWindowSystemBackend) updateWindowImagesIfNeeded() error {
 	return nil
 }
 

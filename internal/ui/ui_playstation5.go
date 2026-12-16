@@ -139,7 +139,7 @@ func (*UserInterface) Window() Window {
 	return &nullWindow{}
 }
 
-func (u *UserInterface) updateIconIfNeeded() error {
+func (u *UserInterface) updateWindowImagesIfNeeded() error {
 	return nil
 }
 
