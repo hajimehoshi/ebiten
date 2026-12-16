@@ -60,6 +60,8 @@ type glfwBackend struct {
 
 	window *glfw.Window
 
+	customCursorSupported bool
+
 	// customCursor is accessed only on the main thread.
 	customCursor *glfw.Cursor
 
@@ -558,6 +560,14 @@ func (u *glfwBackend) currentCursor() *glfw.Cursor {
 }
 
 func (u *glfwBackend) updateCustomCursor(shape *CustomCursorShape) error {
+	if !u.customCursorSupported {
+		if shape != nil {
+			shape.img = nil
+		}
+
+		return nil
+	}
+
 	// Read an *ebiten.Image on the game thread, only on first use.
 	var img *image.NRGBA
 	if shape != nil && shape.img != nil {
@@ -1068,6 +1078,11 @@ func (u *glfwBackend) initOnMainThread(options *RunOptions) (err error) {
 			err = errors.Join(err, u.terminateGLFW())
 		}
 	}()
+
+	u.customCursorSupported, err = glfw.CustomCursorSupported()
+	if err != nil {
+		return err
+	}
 
 	// Center the window on the monitor if the position was not explicitly set.
 	if !options.WindowPositionSet {

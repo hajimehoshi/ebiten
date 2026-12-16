@@ -98,6 +98,7 @@ func NewCustomCursorShape(img image.Image, x, y int) *CustomCursorShape {
 // the cursor mode.
 // Passing nil restores the latest shape set by [SetCursorShape].
 //
+// If custom cursors are unsupported, the standard cursor shape is used.
 // SetCustomCursorShape does nothing on non-desktop platforms.
 //
 // SetCustomCursorShape is concurrent-safe.

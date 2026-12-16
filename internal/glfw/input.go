@@ -366,6 +366,14 @@ func (w *Window) SetCursorPos(xpos, ypos float64) error {
 	}
 }
 
+func CustomCursorSupported() (bool, error) {
+	if !_glfw.initialized {
+		return false, ErrNotInitialized
+	}
+
+	return platformCustomCursorSupported(), nil
+}
+
 func CreateCursor(img image.Image, xhot, yhot int) (*Cursor, error) {
 	if !_glfw.initialized {
 		return nil, ErrNotInitialized
@@ -374,6 +382,10 @@ func CreateCursor(img image.Image, xhot, yhot int) (*Cursor, error) {
 	b := img.Bounds()
 	if b.Dx() <= 0 || b.Dy() <= 0 {
 		return nil, fmt.Errorf("%w: invalid image dimensions for cursor", ErrInvalidValue)
+	}
+
+	if !platformCustomCursorSupported() {
+		return nil, fmt.Errorf("%w: custom cursors are not supported", ErrAPIUnavailable)
 	}
 
 	// Convert image to NRGBA.
