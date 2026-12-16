@@ -18,6 +18,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -36,7 +37,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (err error) {
 	// These values are copied from an example in github.com/hajimehoshi/bitmapfont.
 	const (
 		charWidth  = 6
@@ -77,7 +78,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		err = errors.Join(err, f.Close())
+	}()
 
 	w := bufio.NewWriter(f)
 	if err := png.Encode(w, dst); err != nil {
