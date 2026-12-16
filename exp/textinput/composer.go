@@ -29,10 +29,10 @@ import (
 // [Composer.OnNewSession], so editing underneath a live session can leave
 // that position stale. Call [Composer.Confirm] before a caller-driven edit.
 //
-// Callbacks may call [Composer.Confirm] or [Composer.Cancel]. Calling
+// Callbacks may call [Composer.Confirm], [Composer.Cancel], or [Composer.Discard]. Calling
 // [Composer.Update] from a callback returns an error without changing the
 // Composer. End-of-session callbacks run after the session has ended, so
-// Confirm and Cancel have no effect there.
+// Confirm, Cancel, and Discard have no effect there.
 //
 // See examples/textinput in the Ebitengine repository for a complete
 // usage example.
@@ -64,6 +64,9 @@ type Composer struct {
 
 	s          *session
 	inCallback bool
+
+	failedEvents     *textInputEvents
+	failedGeneration uint64
 }
 
 // SessionOptions describes the IME's view of the caret. It is returned
@@ -201,6 +204,7 @@ func (c *Composer) Update() (handled bool, err error) {
 				break
 			}
 			c.s = sess
+			c.failedEvents = nil
 		}
 
 		var h, next bool
@@ -225,8 +229,14 @@ func (c *Composer) Update() (handled bool, err error) {
 // The session is dropped when it ends or fails.
 func (c *Composer) drain() (handled, next bool, err error) {
 	if err = c.s.drain(); err != nil {
+		events := c.s.events
+		generation := events.queueGeneration()
 		c.s = nil
 		c.dispatchEmptyComposition()
+		// Ordinary recovery keeps the queue. A caller abandoning this target
+		// can still discard it before another session takes ownership.
+		c.failedEvents = events
+		c.failedGeneration = generation
 		return false, false, err
 	}
 
@@ -282,6 +292,25 @@ func (c *Composer) Confirm() {
 // its preedit overlay.
 func (c *Composer) Cancel() {
 	c.end(false)
+}
+
+// Discard ends text input for an abandoned target and drops its pending input,
+// including commits awaiting delivery. Unlike [Composer.Cancel], it does not
+// dispatch those commits. OnComposition receives an empty composition when a
+// session was open. Discard after an IME error also drops queued input from the
+// failed session if it still belongs to that session.
+func (c *Composer) Discard() {
+	s := c.s
+	if s == nil {
+		if c.failedEvents != nil {
+			c.failedEvents.clearQueueAfterFailure(c.failedGeneration)
+			c.failedEvents = nil
+		}
+		return
+	}
+	c.s = nil
+	s.Cancel()
+	c.dispatchEmptyComposition()
 }
 
 // end ends the current session if any, committing an in-progress

@@ -292,14 +292,6 @@ func (t *textInput) cancelSessionIfNeeded() {
 	}
 }
 
-// abandonTarget drops what the platform still holds for a cancelled session's
-// target: the IME's composition, and the queued states. Either would otherwise
-// reach the next session.
-func (t *textInput) abandonTarget() {
-	t.backend().markIMEDiscardNeeded()
-	t.events.clearQueue()
-}
-
 // queueCarryTicks is how long after a session ends the states queued since
 // still count as belonging to the next session.
 const queueCarryTicks = 2
@@ -338,6 +330,7 @@ type textInputEvents struct {
 	done chan struct{}
 
 	queuedStates []textInputState
+	generation   uint64 // changes when a new session channel opens
 
 	// sessionTerminated reports whether a commit or error has already been
 	// delivered to the open session. States queued after either terminal
@@ -416,6 +409,7 @@ func (s *textInputEvents) start() (ch chan textInputState, endFunc func()) {
 	if s.ch == nil {
 		// 10 should be enough for most cases.
 		// Typical keyboards can send less than 10 events at the same time.
+		s.generation++
 		s.ch = make(chan textInputState, 10)
 		s.done = make(chan struct{})
 	}
@@ -531,6 +525,21 @@ func (s *textInputEvents) doSend(state textInputState) {
 func (s *textInputEvents) clearQueue() {
 	s.m.Lock()
 	defer s.m.Unlock()
+	s.queuedStates = slices.Delete(s.queuedStates, 0, len(s.queuedStates))
+}
+
+func (s *textInputEvents) queueGeneration() uint64 {
+	s.m.Lock()
+	defer s.m.Unlock()
+	return s.generation
+}
+
+func (s *textInputEvents) clearQueueAfterFailure(generation uint64) {
+	s.m.Lock()
+	defer s.m.Unlock()
+	if s.generation != generation || s.ch != nil || !withinQueueCarry(s.lastEndTick, s.currentTick()) {
+		return
+	}
 	s.queuedStates = slices.Delete(s.queuedStates, 0, len(s.queuedStates))
 }
 
