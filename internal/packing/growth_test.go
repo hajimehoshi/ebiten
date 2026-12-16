@@ -58,8 +58,12 @@ func TestAllocWithMaxGrowthRollback(t *testing.T) {
 // syntheticPages models atlas placement for a fixed sequence with a 64x64
 // minimum page and no padding. copied counts logical pixels in old pages.
 func syntheticPages(memoryAware bool) (area, copied, pages int) {
+	return syntheticPageSequence(memoryAware, [][2]int{{64, 64}, {32, 32}, {32, 32}, {32, 32}, {32, 32}, {64, 64}})
+}
+
+func syntheticPageSequence(memoryAware bool, sizes [][2]int) (area, copied, pages int) {
 	var ps []*Page
-	for _, size := range [][2]int{{64, 64}, {32, 32}, {32, 32}, {32, 32}, {32, 32}, {64, 64}} {
+	for _, size := range sizes {
 		placed := false
 		limits := []int64{-1}
 		if memoryAware {
@@ -116,6 +120,24 @@ func BenchmarkSyntheticPageGrowth(b *testing.B) {
 		b.Run(c.name, func(b *testing.B) {
 			for b.Loop() {
 				syntheticPages(c.aware)
+			}
+		})
+	}
+}
+
+// Full-size images stress the extra scans and page count of bounded growth.
+func BenchmarkSyntheticFullPages(b *testing.B) {
+	sizes := make([][2]int, 64)
+	for i := range sizes {
+		sizes[i] = [2]int{64, 64}
+	}
+	for _, c := range []struct {
+		name  string
+		aware bool
+	}{{"first-fit", false}, {"bounded-growth", true}} {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				syntheticPageSequence(c.aware, sizes)
 			}
 		})
 	}
