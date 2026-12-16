@@ -22,8 +22,6 @@ import (
 	"fmt"
 	"os"
 	"text/template"
-
-	"github.com/hajimehoshi/ebiten/v2/internal/colormshader"
 )
 
 func main() {
@@ -139,33 +137,37 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 `))
 
 // tmplData is the data for the templates.
+//
+// The filters and the addresses are the names of their constants, not their values, so that this
+// program does not import the package it generates code for: it works without defs.go, and the
+// compiler binds each generated source to its constant.
 type tmplData struct {
-	Filter             colormshader.Filter
-	FilterNearest      colormshader.Filter
-	FilterLinear       colormshader.Filter
-	FilterPixelated    colormshader.Filter
-	Address            colormshader.Address
-	AddressUnsafe      colormshader.Address
-	AddressClampToZero colormshader.Address
-	AddressRepeat      colormshader.Address
+	Filter             string
+	FilterNearest      string
+	FilterLinear       string
+	FilterPixelated    string
+	Address            string
+	AddressUnsafe      string
+	AddressClampToZero string
+	AddressRepeat      string
 }
 
-func newTmplData(filter colormshader.Filter, address colormshader.Address) tmplData {
+func newTmplData(filter, address string) tmplData {
 	return tmplData{
 		Filter:             filter,
-		FilterNearest:      colormshader.FilterNearest,
-		FilterLinear:       colormshader.FilterLinear,
-		FilterPixelated:    colormshader.FilterPixelated,
+		FilterNearest:      "Nearest",
+		FilterLinear:       "Linear",
+		FilterPixelated:    "Pixelated",
 		Address:            address,
-		AddressUnsafe:      colormshader.AddressUnsafe,
-		AddressClampToZero: colormshader.AddressClampToZero,
-		AddressRepeat:      colormshader.AddressRepeat,
+		AddressUnsafe:      "Unsafe",
+		AddressClampToZero: "ClampToZero",
+		AddressRepeat:      "Repeat",
 	}
 }
 
 var (
-	filterNames  = [colormshader.FilterCount]string{"Nearest", "Linear", "Pixelated"}
-	addressNames = [colormshader.AddressCount]string{"Unsafe", "ClampToZero", "Repeat"}
+	filters   = []string{"Nearest", "Linear", "Pixelated"}
+	addresses = []string{"Unsafe", "ClampToZero", "Repeat"}
 )
 
 // writeSource writes a constant that holds the output of t for data.
@@ -205,14 +207,14 @@ func xmain() error {
 
 	var table bytes.Buffer
 	table.WriteString("\nvar sources = [FilterCount][AddressCount]string{\n")
-	for filter, f := range filterNames {
-		fmt.Fprintf(&table, "\tFilter%s: {\n", f)
-		for address, a := range addressNames {
-			name := "source" + f + a
-			if err := writeSource(w, name, tmpl, newTmplData(colormshader.Filter(filter), colormshader.Address(address))); err != nil {
+	for _, filter := range filters {
+		fmt.Fprintf(&table, "\tFilter%s: {\n", filter)
+		for _, address := range addresses {
+			name := "source" + filter + address
+			if err := writeSource(w, name, tmpl, newTmplData(filter, address)); err != nil {
 				return err
 			}
-			fmt.Fprintf(&table, "\t\tAddress%s: %s,\n", a, name)
+			fmt.Fprintf(&table, "\t\tAddress%s: %s,\n", address, name)
 		}
 		table.WriteString("\t},\n")
 	}
