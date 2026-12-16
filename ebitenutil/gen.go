@@ -18,6 +18,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -78,9 +79,7 @@ func run() (err error) {
 		return err
 	}
 	defer func() {
-		if closeErr := f.Close(); err == nil {
-			err = closeErr
-		}
+		err = errors.Join(err, f.Close())
 	}()
 
 	w := bufio.NewWriter(f)
