@@ -37,6 +37,13 @@ var (
 	maxSize            = 0
 )
 
+var memoryAwarePageGrowth atomic.Bool
+
+// SetMemoryAwarePageGrowthEnabled sets whether atlas allocation favors lower memory use.
+func SetMemoryAwarePageGrowthEnabled(enabled bool) {
+	memoryAwarePageGrowth.Store(enabled)
+}
+
 // maxPageSizeOn32Bit is the maximum width and height of an atlas page on 32-bit architectures.
 //
 // Textures can be in the process's address space, e.g. with a software rasterizer. Extending a page allocates
@@ -822,6 +829,34 @@ func (i *Image) allocateAsSource() {
 	}
 }
 
+// findBackend preserves first-fit growth by default. The memory-aware policy
+// first searches all eligible pages without growth, then permits growth only
+// when its added area is smaller than a new page.
+func findBackend(backends []*backend, typ backendType, width, height int, newPageArea int64, memoryAware bool) (*backend, *packing.Node) {
+	try := func(maxGrowth int64) (*backend, *packing.Node) {
+		for _, b := range backends {
+			if b.typ != typ {
+				continue
+			}
+			// drawTriangles marks all source backends before allocating the destination.
+			if typ != backendTypeSource && b.sourceInThisFrame {
+				continue
+			}
+			if n, ok := b.tryAlloc(width, height, maxGrowth); ok {
+				return b, n
+			}
+		}
+		return nil, nil
+	}
+	if !memoryAware {
+		return try(-1)
+	}
+	if b, n := try(0); b != nil {
+		return b, n
+	}
+	return try(newPageArea - 1)
+}
+
 func (i *Image) allocate(typ backendType) {
 	if i.backend != nil {
 		panic("atlas: the image is already allocated")
@@ -885,23 +920,10 @@ func (i *Image) allocate(typ backendType) {
 		height *= 2
 	}
 
-	// Prefer existing space on any eligible page before considering growth.
-	// If growth costs at least as much area as a new page, avoid the copy.
-	for _, maxGrowth := range []int64{0, int64(width)*int64(height) - 1} {
-		for _, b := range theBackends {
-			if b.typ != typ {
-				continue
-			}
-			// drawTriangles marks all source backends before allocating the destination.
-			if typ != backendTypeSource && b.sourceInThisFrame {
-				continue
-			}
-			if n, ok := b.tryAlloc(wp, hp, maxGrowth); ok {
-				i.backend = b
-				i.node = n
-				return
-			}
-		}
+	if b, n := findBackend(theBackends, typ, wp, hp, int64(width)*int64(height), memoryAwarePageGrowth.Load()); b != nil {
+		i.backend = b
+		i.node = n
+		return
 	}
 
 	// Only a regular image can be put on an atlas, so every image on this page has the same padding.

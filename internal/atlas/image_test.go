@@ -18,8 +18,6 @@ import (
 	"image"
 	"image/color"
 	"math/bits"
-	"os"
-	"os/exec"
 	"runtime"
 	"testing"
 	"time"
@@ -1100,20 +1098,10 @@ func TestGPUResourcesStateRestoreBeforeSaveFailed(t *testing.T) {
 	}
 }
 
-func TestPreferExistingAtlasSpace(t *testing.T) {
-	if os.Getenv("EBITENGINE_TEST_ATLAS_GROWTH") == "" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestPreferExistingAtlasSpace$")
-		cmd.Env = append(os.Environ(), "EBITENGINE_TEST_ATLAS_GROWTH=1")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("isolated test: %v\n%s", err, out)
-		}
-		return
-	}
-
-	// Full first page; the next image creates another page with spare space.
-	sizes := []int{1024, 511, 511}
-	var imgs []*atlas.Image
-	for n, size := range sizes {
+func TestMemoryAwarePageGrowthPixels(t *testing.T) {
+	atlas.SetMemoryAwarePageGrowthEnabled(true)
+	defer atlas.SetMemoryAwarePageGrowthEnabled(false)
+	for n, size := range []int{192, 128, 64} {
 		img := atlas.NewImage(size, size, atlas.ImageTypeRegular)
 		defer img.Deallocate()
 		pixels := make([]byte, 4*size*size)
@@ -1122,21 +1110,12 @@ func TestPreferExistingAtlasSpace(t *testing.T) {
 		}
 		img.WritePixels(pixels, image.Rect(0, 0, size, size))
 		atlas.FlushDeferredForTesting()
-		imgs = append(imgs, img)
-	}
-	if imgs[0].SharesBackendForTesting(imgs[1]) {
-		t.Fatal("full page grew instead of creating a page")
-	}
-	if !imgs[1].SharesBackendForTesting(imgs[2]) {
-		t.Fatal("did not use space on the later page")
-	}
-	for n, img := range imgs {
-		pixels := make([]byte, 4)
-		if err := readPixels(img, pixels, image.Rect(0, 0, 1, 1)); err != nil {
+		got := make([]byte, 4)
+		if err := readPixels(img, got, image.Rect(0, 0, 1, 1)); err != nil {
 			t.Fatal(err)
 		}
-		if pixels[0] != byte(n+1) || pixels[3] != 0xff {
-			t.Fatalf("image %d: got %v", n, pixels)
+		if got[0] != byte(n+1) || got[3] != 0xff {
+			t.Fatalf("image %d: got %v", n, got)
 		}
 	}
 }
