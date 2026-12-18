@@ -153,6 +153,20 @@ func (m *monitors) monitorFromPosition(x, y int) *Monitor {
 	return nil
 }
 
+// monitorFromGLFWMonitor returns the monitor for the given GLFW monitor,
+// or returns nil if monitor is not found.
+func (m *monitors) monitorFromGLFWMonitor(glfwMonitor *glfw.Monitor) *Monitor {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, m := range m.monitors {
+		if m.m == glfwMonitor {
+			return m
+		}
+	}
+	return nil
+}
+
 // update must be called from the main thread.
 func (m *monitors) update() error {
 	glfwMonitors, err := glfw.GetMonitors()
