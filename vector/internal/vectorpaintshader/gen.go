@@ -18,10 +18,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"os"
-
-	"github.com/hajimehoshi/ebiten/v2/vector/internal/vectorpaintshader"
+	"text/template"
 )
 
 func main() {
@@ -46,10 +46,73 @@ const license = `// Copyright 2026 The Ebitengine Authors
 // limitations under the License.
 `
 
-const note = `// This file is intended for precompiled shaders that will be introduced in the future.
-// All constant names are underscores and not actually used,
-// so they do not affect the binary file size.
+const note = `// The sources are generated ahead of time so that programs do not link text/template,
+// which keeps the linker from removing unused methods. The templates are in gen.go.
 `
+
+var tmpl = template.Must(template.New("imagepaint").Parse(`//kage:unit pixels
+
+package main
+
+{{if ne .Coverage .CoverageClipped}}
+func coverage(c {{if .AntiAlias}}vec4{{else}}float{{end}}) {{if .AntiAlias}}vec4{{else}}float{{end}} {
+	// A winding number is biased by 128, which is even.
+	v := floor(c*255 + 0.5)
+{{if eq .Coverage .CoverageEvenOdd}}
+	return mod(v, 2)
+{{else}}
+	return min(abs(v - 128), 1)
+{{end}}
+}
+{{end}}
+
+func Fragment(dstPos vec4, src0Pos vec2, color vec4, custom vec4) vec4 {
+	p := imageSrc0Origin() + custom.xy
+	c := imageSrc1UnsafeAtFromSrc0Pos(p){{if not .AntiAlias}}.r{{end}}
+{{if ne .Coverage .CoverageClipped}}
+	c = coverage(c)
+{{end}}
+{{if .AntiAlias}}
+	c1 := imageSrc1UnsafeAtFromSrc0Pos(p + custom.zw)
+{{if ne .Coverage .CoverageClipped}}
+	c1 = coverage(c1)
+{{end}}
+	v := dot(c + c1, vec4(1.0/8.0))
+{{else}}
+	v := c
+{{end}}
+	if v == 0 {
+		discard()
+	}
+{{if .Linear}}
+	lower := src0Pos - 0.5
+	p0 := floor(lower)
+	p1 := p0 + 1
+	rate := lower - p0
+	a := mix(imageSrc0At(p0), imageSrc0At(vec2(p1.x, p0.y)), rate.x)
+	b := mix(imageSrc0At(vec2(p0.x, p1.y)), imageSrc0At(p1), rate.x)
+	clr := mix(a, b, rate.y)
+{{else}}
+	clr := imageSrc0At(src0Pos)
+{{end}}
+	return v * color * clr
+}
+`))
+
+// coverages are the names of the Coverage constants, not their values, so that this program does not
+// import the package it generates code for: it works without defs.go, and the compiler binds each
+// generated source to its constant.
+var coverages = []string{"NonZero", "EvenOdd", "Clipped"}
+
+// writeSource writes a constant that holds the output of t for data.
+func writeSource(w *bufio.Writer, name string, t *template.Template, data any) error {
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, "\n//ebitengine:shadersource\nconst %s = %q\n", name, buf.String())
+	return err
+}
 
 func xmain() error {
 	f, err := os.Create("defs.go")
@@ -76,15 +139,44 @@ func xmain() error {
 		return err
 	}
 
-	for coverage := range vectorpaintshader.CoverageCount {
+	var table bytes.Buffer
+	table.WriteString("\nvar sources = [CoverageCount][2][2]string{\n")
+	for _, coverage := range coverages {
+		fmt.Fprintf(&table, "\tCoverage%s: {\n", coverage)
 		for _, antialias := range []bool{false, true} {
+			name := "source" + coverage
+			if antialias {
+				name += "AntiAlias"
+			}
 			for _, linear := range []bool{false, true} {
-				source := vectorpaintshader.ShaderSource(coverage, antialias, linear)
-				if _, err := fmt.Fprintf(w, "\n//ebitengine:shadersource\nconst _ = %q\n", source); err != nil {
+				n := name
+				if linear {
+					n += "Linear"
+				}
+				if err := writeSource(w, n, tmpl, struct {
+					Coverage        string
+					CoverageEvenOdd string
+					CoverageClipped string
+					AntiAlias       bool
+					Linear          bool
+				}{
+					Coverage:        coverage,
+					CoverageEvenOdd: "EvenOdd",
+					CoverageClipped: "Clipped",
+					AntiAlias:       antialias,
+					Linear:          linear,
+				}); err != nil {
 					return err
 				}
 			}
+			fmt.Fprintf(&table, "\t\t{%s, %sLinear},\n", name, name)
 		}
+		table.WriteString("\t},\n")
+	}
+	table.WriteString("}\n")
+
+	if _, err := w.Write(table.Bytes()); err != nil {
+		return err
 	}
 
 	if err := w.Flush(); err != nil {
