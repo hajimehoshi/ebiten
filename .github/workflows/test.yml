@@ -351,6 +351,7 @@ jobs:
           go-version: ${{ matrix.go }}
 
       - name: Install Chrome
+        id: chrome
         uses: browser-actions/setup-chrome@latest
 
       - name: Install wasmbrowsertest
@@ -361,10 +362,23 @@ jobs:
           go install github.com/agnivade/wasmbrowsertest/cmd/cleanenv@${wasmbrowsertest_version}
 
       - name: go test (Wasm)
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: |
           # Disable AppArmor for Ubuntu 23.10+.
           # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
           echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+
+          # Headless Chrome requires an explicit opt-in to SwiftShader for WebGL.
+          # wasmbrowsertest uses chromedp, which looks for headless_shell first on Linux.
+          launcher_dir=$(mktemp -d)
+          cat > "$launcher_dir/headless_shell" <<'EOF'
+          #!/bin/sh
+          exec "$CHROME_PATH" --use-gl=angle --use-angle=swiftshader-webgl --enable-unsafe-swiftshader "$@"
+          EOF
+          chmod +x "$launcher_dir/headless_shell"
+          export PATH="$launcher_dir:$PATH"
+
           # Wasm tests don't work on macOS with the headless mode enabled, but the headless mode cannot be disabled in GitHub Actions (#2972).
           # Wasm tests time out on Windows (#3076).
           max_attempts=3
