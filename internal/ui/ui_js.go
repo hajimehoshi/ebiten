@@ -1085,7 +1085,7 @@ func (u *UserInterface) Monitor() *Monitor {
 	return theMonitor
 }
 
-func (u *UserInterface) updateIconIfNeeded() error {
+func (u *UserInterface) updateWindowImagesIfNeeded() error {
 	return nil
 }
 

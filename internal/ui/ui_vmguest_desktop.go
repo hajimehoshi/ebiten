@@ -759,7 +759,7 @@ func (r *remoteBackend) KeyName(key Key) string {
 	return ""
 }
 
-func (r *remoteBackend) updateIconIfNeeded() error {
+func (r *remoteBackend) updateWindowImagesIfNeeded() error {
 	return nil
 }
 
@@ -847,7 +847,7 @@ func (c *context) updateTickForVMGuest(graphicsDriver graphicsdriver.Graphics, o
 	}
 	ui.incrementTick()
 
-	return ui.updateIconIfNeeded()
+	return ui.updateWindowImagesIfNeeded()
 }
 
 // drawFrameForVMGuest renders the current state in a single atlas frame.

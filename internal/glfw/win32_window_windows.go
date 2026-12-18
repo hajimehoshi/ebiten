@@ -2537,11 +2537,11 @@ func platformGetKeyScancode(key Key) int {
 	return _glfw.platformWindow.scancodes[key]
 }
 
-func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
-	if microsoftgdk.IsXbox() {
-		return nil
-	}
+func platformCustomCursorSupported() bool {
+	return !microsoftgdk.IsXbox()
+}
 
+func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 	b := img.Bounds()
 	w := b.Dx()
 	h := b.Dy()

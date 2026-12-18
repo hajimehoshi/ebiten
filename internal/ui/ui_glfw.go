@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"math"
 	"runtime"
 	"sync"
@@ -58,6 +59,14 @@ type glfwBackend struct {
 	*UserInterface
 
 	window *glfw.Window
+
+	customCursorSupported bool
+
+	// customCursor is accessed only on the main thread.
+	customCursor *glfw.Cursor
+
+	cursorsToDestroy  []*glfw.Cursor
+	cursorsToDestroyM sync.Mutex
 
 	lastDeviceScaleFactor float64
 
@@ -523,7 +532,7 @@ func (u *glfwBackend) SetCursorMode(mode CursorMode) {
 			return
 		}
 		if mode == CursorModeVisible {
-			if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
+			if err := u.window.SetCursor(u.currentCursor()); err != nil {
 				u.setError(err)
 				return
 			}
@@ -531,12 +540,109 @@ func (u *glfwBackend) SetCursorMode(mode CursorMode) {
 	}, args{u: u, mode: mode})
 }
 
+type CustomCursorShape struct {
+	img     image.Image
+	hotspot image.Point
+	cursor  *glfw.Cursor
+}
+
+func NewCustomCursorShape(img image.Image, hotspot image.Point) *CustomCursorShape {
+	return &CustomCursorShape{img: img, hotspot: hotspot}
+}
+
+// currentCursor must be called from the main thread.
+func (u *glfwBackend) currentCursor() *glfw.Cursor {
+	if u.customCursor != nil {
+		return u.customCursor
+	}
+
+	return glfwSystemCursors[u.getCursorShape()]
+}
+
+func (u *glfwBackend) updateCustomCursor(shape *CustomCursorShape) error {
+	if !u.customCursorSupported {
+		if shape != nil {
+			shape.img = nil
+		}
+
+		return nil
+	}
+
+	// Read an *ebiten.Image on the game thread, only on first use.
+	var img *image.NRGBA
+	if shape != nil && shape.img != nil {
+		b := shape.img.Bounds()
+		img = image.NewNRGBA(image.Rectangle{Max: b.Size()})
+		draw.Draw(img, img.Bounds(), shape.img, b.Min, draw.Src)
+
+		if err := u.error(); err != nil {
+			return err
+		}
+
+		shape.img = nil
+	}
+
+	type args struct {
+		u     *glfwBackend
+		shape *CustomCursorShape
+		img   *image.NRGBA
+	}
+
+	return thread.CallWithArgAndResult(u.mainThread, func(a args) error {
+		u := a.u
+		if u.isTerminated() {
+			return nil
+		}
+
+		if a.img != nil {
+			c, err := glfw.CreateCursor(a.img, a.shape.hotspot.X, a.shape.hotspot.Y)
+			if err != nil {
+				return err
+			}
+
+			a.shape.cursor = c
+			runtime.AddCleanup(a.shape, u.queueCursorDestruction, c)
+		}
+
+		u.customCursor = nil
+		if a.shape != nil {
+			u.customCursor = a.shape.cursor
+		}
+
+		return u.window.SetCursor(u.currentCursor())
+	}, args{u: u, shape: shape, img: img})
+}
+
+// GLFW cursors must be destroyed on the main thread, not the cleanup goroutine.
+func (u *glfwBackend) queueCursorDestruction(c *glfw.Cursor) {
+	u.cursorsToDestroyM.Lock()
+	defer u.cursorsToDestroyM.Unlock()
+
+	u.cursorsToDestroy = append(u.cursorsToDestroy, c)
+}
+
+func (u *glfwBackend) destroyUnusedCursors() error {
+	u.cursorsToDestroyM.Lock()
+	defer u.cursorsToDestroyM.Unlock()
+
+	for _, c := range u.cursorsToDestroy {
+		if err := c.Destroy(); err != nil {
+			return err
+		}
+	}
+
+	u.cursorsToDestroy = nil
+
+	return nil
+}
+
 func (u *glfwBackend) applyCursorShape() {
 	thread.CallWithArg(u.mainThread, func(u *glfwBackend) {
-		if u.isTerminated() {
+		if u.isTerminated() || u.customCursor != nil {
 			return
 		}
-		if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
+
+		if err := u.window.SetCursor(u.currentCursor()); err != nil {
 			u.setError(err)
 			return
 		}
@@ -613,7 +719,8 @@ func (u *glfwBackend) createWindow() error {
 	if err := u.window.SetInputMode(glfw.CursorMode, driverCursorModeToGLFWCursorMode(u.getInitCursorMode())); err != nil {
 		return err
 	}
-	if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
+
+	if err := u.window.SetCursor(u.currentCursor()); err != nil {
 		return err
 	}
 	if err := u.window.SetTitle(u.desktopWindow.title.Load()); err != nil {
@@ -971,6 +1078,11 @@ func (u *glfwBackend) initOnMainThread(options *RunOptions) (err error) {
 			err = errors.Join(err, u.terminateGLFW())
 		}
 	}()
+
+	u.customCursorSupported, err = glfw.CustomCursorSupported()
+	if err != nil {
+		return err
+	}
 
 	// Center the window on the monitor if the position was not explicitly set.
 	if !options.WindowPositionSet {
@@ -1345,6 +1457,10 @@ func (u *glfwBackend) update() (outsideWidth, outsideHeight float64, screenWidth
 		return 0, 0, 0, 0, err
 	}
 
+	if err := u.destroyUnusedCursors(); err != nil {
+		return 0, 0, 0, 0, err
+	}
+
 	settingsChanged := u.desktopWindow.settingsChanged.Swap(false)
 	if err := u.applyWindowSettings(); err != nil {
 		return 0, 0, 0, 0, err
@@ -1614,6 +1730,14 @@ func (u *glfwBackend) updateGame() error {
 	}
 
 	return nil
+}
+
+func (u *glfwBackend) updateWindowImagesIfNeeded() error {
+	if err := u.customCursorShape.apply(u.updateCustomCursor); err != nil {
+		return err
+	}
+
+	return u.updateIconIfNeeded()
 }
 
 func (u *glfwBackend) updateIconIfNeeded() error {

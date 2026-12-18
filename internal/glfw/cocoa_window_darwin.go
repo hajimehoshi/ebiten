@@ -1906,6 +1906,10 @@ func (w *Window) platformSetCursorMode(mode int) error {
 	return nil
 }
 
+func platformCustomCursorSupported() bool {
+	return true
+}
+
 func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 	pool := cocoa.NSAutoreleasePool_new()
 	defer pool.Release()
@@ -1923,7 +1927,7 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 		true,                         // hasAlpha
 		false,                        // isPlanar
 		nsCalibratedRGBColorSpace.ID, // colorSpaceName
-		uintptr(1<<0),                // bitmapFormat: NSBitmapFormatAlphaNonpremultiplied = 1 << 0
+		uintptr(1<<1),                // bitmapFormat: NSBitmapFormatAlphaNonpremultiplied
 		uintptr(w*4),                 // bytesPerRow
 		uintptr(32),                  // bitsPerPixel
 	)
