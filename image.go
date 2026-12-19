@@ -35,6 +35,18 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/internal/ui"
 )
 
+// SetMemoryAwareTextureAtlasEnabled sets whether atlas allocation favors lower
+// GPU image memory use. When enabled, Ebitengine prefers existing atlas space
+// and may create a new texture rather than grow and copy an existing one.
+// This can reduce memory use and copies, but using more textures can reduce
+// draw batching and increase CPU work. The default is false.
+//
+// The setting affects subsequent allocations; existing images are not moved.
+// SetMemoryAwareTextureAtlasEnabled is concurrent-safe.
+func SetMemoryAwareTextureAtlasEnabled(enabled bool) {
+	atlas.SetMemoryAwarePageGrowthEnabled(enabled)
+}
+
 // Image represents a rectangle set of pixels.
 // The pixel format is alpha-premultiplied RGBA.
 // Image implements the standard image.Image and draw.Image interfaces.
