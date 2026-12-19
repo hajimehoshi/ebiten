@@ -86,11 +86,27 @@ type Shader struct {
 }
 
 func NewShader(ir *shaderir.Program, name string) *Shader {
-	// A shader is initialized lazily, and the lock is not needed.
-	return &Shader{
+	s := &Shader{
 		ir:   ir,
 		name: name,
 	}
+
+	// Create the internal shader now instead of at the first draw, so that a graphics driver can start
+	// compiling the shader before it is used (#3881).
+	// Before the game starts, the graphics driver is not available yet. Defer the creation until the
+	// first frame in this case.
+	backendsM.Lock()
+	defer backendsM.Unlock()
+
+	if !inFrame {
+		appendDeferred(func() {
+			s.ensureShader()
+		})
+		return s
+	}
+
+	s.ensureShader()
+	return s
 }
 
 // shaderCleanupArg is an argument for a Shader's cleanup function.
@@ -133,6 +149,13 @@ func (s *Shader) Deallocate() {
 	}
 
 	s.deallocate()
+}
+
+// IsInternalShaderCreatedForTesting reports whether the graphics driver has created the shader.
+func (s *Shader) IsInternalShaderCreatedForTesting() bool {
+	backendsM.Lock()
+	defer backendsM.Unlock()
+	return s.shader != nil && s.shader.IsCreatedForTesting()
 }
 
 func (s *Shader) deallocate() {

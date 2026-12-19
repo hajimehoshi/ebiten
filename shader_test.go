@@ -3537,3 +3537,38 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
 	s0.Deallocate()
 	s1.Deallocate()
 }
+
+// Issue #3881
+func TestShaderInternalShaderCreatedBeforeFirstDraw(t *testing.T) {
+	s, err := ebiten.NewShader([]byte(`//kage:unit pixels
+
+package main
+
+func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
+	return vec4(0, 1, 0, 1)
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Deallocate()
+
+	// Flush the graphics commands without drawing with the shader.
+	img := ebiten.NewImage(1, 1)
+	defer img.Deallocate()
+	img.Fill(color.White)
+	_ = img.At(0, 0)
+
+	// The graphics driver must have created the shader, and on Metal must have started compiling it,
+	// before its first draw.
+	if !s.IsInternalShaderCreatedForTesting() {
+		t.Errorf("the internal shader must be created before the first draw")
+	}
+
+	dst := ebiten.NewImage(1, 1)
+	defer dst.Deallocate()
+	dst.DrawRectShader(1, 1, s, nil)
+	if got, want := dst.At(0, 0), (color.RGBA{R: 0, G: 0xff, B: 0, A: 0xff}); got != want {
+		t.Errorf("got: %v, want: %v", got, want)
+	}
+}

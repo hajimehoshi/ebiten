@@ -50,6 +50,11 @@ func NewShader(ir *shaderir.Program, name string) *Shader {
 	return s
 }
 
+// IsCreatedForTesting reports whether the graphics driver has created the shader.
+func (s *Shader) IsCreatedForTesting() bool {
+	return s.shader != nil
+}
+
 func (s *Shader) Dispose() {
 	c := &disposeShaderCommand{
 		target: s,
