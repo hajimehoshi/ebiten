@@ -1119,3 +1119,68 @@ func TestMemoryAwarePageGrowthPixels(t *testing.T) {
 		}
 	}
 }
+
+func testBackend(t *testing.T, w, h int, typ atlas.BackendTypeForTesting) *atlas.BackendForTesting {
+	t.Helper()
+	b := atlas.NewBackendForTesting(w, h, typ)
+	t.Cleanup(func() { b.DisposeForTesting() })
+	return b
+}
+
+func TestFindBackendPrefersExistingSpace(t *testing.T) {
+	for _, aware := range []bool{false, true} {
+		t.Run(map[bool]string{false: "default", true: "memory-aware"}[aware], func(t *testing.T) {
+			first := testBackend(t, 256, 256, atlas.BackendTypeSourceForTesting)
+			if first.AllocForTesting(256, 256) == nil {
+				t.Fatal("fill first page")
+			}
+			second := testBackend(t, 1024, 1024, atlas.BackendTypeSourceForTesting)
+			if second.AllocForTesting(511, 511) == nil {
+				t.Fatal("populate second page")
+			}
+			// First can grow within the budget, but second has room without growth.
+			got, n := atlas.FindBackendForTesting([]*atlas.BackendForTesting{first, second}, atlas.BackendTypeSourceForTesting, 511, 511, 1024*1024, aware)
+			if n == nil {
+				t.Fatal("allocation failed")
+			}
+			want := first
+			if aware {
+				want = second
+			}
+			if got != want {
+				t.Fatalf("got backend %p, want %p", got, want)
+			}
+			w, h := first.PageSizeForTesting()
+			if aware && (w != 256 || h != 256) {
+				t.Fatalf("first page grew to %dx%d", w, h)
+			}
+			if !aware && w == 256 && h == 256 {
+				t.Fatal("default did not grow first page")
+			}
+		})
+	}
+}
+
+func TestFindBackendGrowthLimitAndEligibility(t *testing.T) {
+	b := testBackend(t, 256, 256, atlas.BackendTypeDestinationForTesting)
+	if b.AllocForTesting(256, 256) == nil {
+		t.Fatal("fill page")
+	}
+	if got, _ := atlas.FindBackendForTesting([]*atlas.BackendForTesting{b}, atlas.BackendTypeDestinationForTesting, 256, 256, 256*256, true); got != nil {
+		t.Fatal("grew on an area tie")
+	}
+	if w, h := b.PageSizeForTesting(); w != 256 || h != 256 {
+		t.Fatalf("rejected growth changed page: %dx%d", w, h)
+	}
+	b.SetSourceInThisFrameForTesting(true)
+	if got, _ := atlas.FindBackendForTesting([]*atlas.BackendForTesting{b}, atlas.BackendTypeDestinationForTesting, 256, 256, 256*256+1, true); got != nil {
+		t.Fatal("used an ineligible source backend")
+	}
+	b.SetSourceInThisFrameForTesting(false)
+	if got, _ := atlas.FindBackendForTesting([]*atlas.BackendForTesting{b}, atlas.BackendTypeSourceForTesting, 256, 256, 256*256+1, true); got != nil {
+		t.Fatal("used backend of a different type")
+	}
+	if got, _ := atlas.FindBackendForTesting([]*atlas.BackendForTesting{b}, atlas.BackendTypeDestinationForTesting, 256, 256, 256*256+1, true); got != b {
+		t.Fatal("failed to grow within budget")
+	}
+}
