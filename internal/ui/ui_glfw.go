@@ -1824,6 +1824,10 @@ func (u *glfwBackend) setWindowSizeInDIP(width, height int, callSetSize bool) er
 		}
 		s := m.DeviceScaleFactor()
 		newW, newH := windowSizeInGLFWPixels(width, height, s)
+		// A pending move must not keep an older size, which entering fullscreen would capture to restore (#4128).
+		if _, _, _, ok := u.pendingWindowMove(); ok {
+			u.windowMoveTarget.size = image.Pt(newW, newH)
+		}
 		if oldW != newW || oldH != newH {
 			// Just after SetSize, GetSize is not reliable especially on Linux/UNIX.
 			// Let's wait for FramebufferSize callback in any cases.
