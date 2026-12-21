@@ -23,6 +23,7 @@ import (
 	"image"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -133,14 +134,21 @@ type glfwBackend struct {
 
 	// windowMoveTarget is the position and the size in GLFW pixels and the monitor that the window
 	// is being moved to by moveWindow. A window manager might apply a move later (#4128). Until
-	// deadline passes, the window is treated as being there. The arrival of the window does not end
-	// it earlier, as an earlier move to the same position is not distinguishable. size is
-	// invalidSize when it is not known. monitor is nil when no move is pending.
+	// deadline passes, the window is treated as being there. size is invalidSize when it is not
+	// known. monitor is nil when no move is pending.
+	//
+	// The arrival of the window alone does not end it earlier, as an earlier move to the same
+	// position is not distinguishable. After the arrival, a geometry that no recent request
+	// explains ends it, as the window system changed the window (see observeWindowMove). knownPos
+	// and knownSize are the positions and the sizes of the recent requests.
 	windowMoveTarget struct {
-		pos      image.Point
-		size     image.Point
-		monitor  *Monitor
-		deadline time.Time
+		pos       image.Point
+		size      image.Point
+		monitor   *Monitor
+		deadline  time.Time
+		arrived   bool
+		knownPos  []image.Point
+		knownSize []image.Point
 	}
 
 	// Window states are updated by callbacks and native operations, with periodic queries
@@ -1415,6 +1423,10 @@ func (u *glfwBackend) update() (outsideWidth, outsideHeight float64, screenWidth
 		return 0, 0, 0, 0, err
 	}
 
+	if err := u.observeWindowMove(); err != nil {
+		return 0, 0, 0, 0, err
+	}
+
 	if err := u.applyWindowSettings(); err != nil {
 		return 0, 0, 0, 0, err
 	}
@@ -1827,6 +1839,7 @@ func (u *glfwBackend) setWindowSizeInDIP(width, height int, callSetSize bool) er
 		// A pending move must not keep an older size, which entering fullscreen would capture to restore (#4128).
 		if _, _, _, ok := u.pendingWindowMove(); ok {
 			u.windowMoveTarget.size = image.Pt(newW, newH)
+			u.windowMoveTarget.knownSize = appendKnownPoint(u.windowMoveTarget.knownSize, image.Pt(newW, newH))
 		}
 		if oldW != newW || oldH != newH {
 			// Just after SetSize, GetSize is not reliable especially on Linux/UNIX.
@@ -1848,6 +1861,9 @@ func (u *glfwBackend) setWindowSizeInDIP(width, height int, callSetSize bool) er
 // captureWindowPosToRestore must be called from the main thread.
 func (u *glfwBackend) captureWindowPosToRestore() error {
 	if u.windowToRestore.pos.X == invalidPos || u.windowToRestore.pos.Y == invalidPos {
+		if err := u.observeWindowMove(); err != nil {
+			return err
+		}
 		// Restore the window to the position it is being moved to, if the move is still pending (#4128).
 		if pos, _, _, ok := u.pendingWindowMove(); ok {
 			u.windowToRestore.pos = pos
@@ -1868,13 +1884,110 @@ func (u *glfwBackend) captureWindowPosToRestore() error {
 //
 // moveWindow must be called from the main thread.
 func (u *glfwBackend) moveWindow(x, y int, width, height int, monitor *Monitor) error {
+	t := &u.windowMoveTarget
+	if _, _, _, ok := u.pendingWindowMove(); !ok {
+		t.knownPos = t.knownPos[:0]
+		t.knownSize = t.knownSize[:0]
+	}
+	// The window might stay where it is for a while, or report it late.
+	cx, cy, err := u.window.GetPos()
+	if err != nil {
+		return err
+	}
+	cw, ch, err := u.window.GetSize()
+	if err != nil {
+		return err
+	}
+	t.knownPos = appendKnownPoint(t.knownPos, image.Pt(cx, cy))
+	t.knownSize = appendKnownPoint(t.knownSize, image.Pt(cw, ch))
+	t.knownPos = appendKnownPoint(t.knownPos, image.Pt(x, y))
+	if width != invalidSize && height != invalidSize {
+		t.knownSize = appendKnownPoint(t.knownSize, image.Pt(width, height))
+	}
+
 	// Record the target before SetPos, as SetPos might invoke the position callback, which refers to it.
-	u.windowMoveTarget.pos = image.Pt(x, y)
-	u.windowMoveTarget.size = image.Pt(width, height)
-	u.windowMoveTarget.monitor = monitor
-	u.windowMoveTarget.deadline = time.Now().Add(windowStateQueryInterval)
+	t.pos = image.Pt(x, y)
+	t.size = image.Pt(width, height)
+	t.monitor = monitor
+	t.deadline = time.Now().Add(windowStateQueryInterval)
+	t.arrived = false
 	u.currentMonitorCache.invalidate()
 	return u.window.SetPos(x, y)
+}
+
+// appendKnownPoint appends p to points unless points has it. It keeps at most the latest 16 points.
+func appendKnownPoint(points []image.Point, p image.Point) []image.Point {
+	if slices.Contains(points, p) {
+		return points
+	}
+	if len(points) >= 16 {
+		points = slices.Delete(points, 0, 1)
+	}
+	return append(points, p)
+}
+
+// observeWindowMove ends a pending window move when the window system has changed the window after
+// the move, for example when the user moved or resized the window. Then the window's actual
+// geometry is newer than the target of the move (#4128).
+//
+// A geometry counts as a change only when the window has been at the target since the move, and no
+// recent request or monitor explains the geometry. A slow window manager can apply or report
+// older requests, such as a fullscreen size or an earlier move, after the window arrives.
+//
+// observeWindowMove must be called from the main thread.
+func (u *glfwBackend) observeWindowMove() error {
+	pos, size, _, ok := u.pendingWindowMove()
+	if !ok {
+		return nil
+	}
+	f, err := u.isFullscreen()
+	if err != nil {
+		return err
+	}
+	if f {
+		return nil
+	}
+	i, err := u.isWindowIconified()
+	if err != nil {
+		return err
+	}
+	if i {
+		return nil
+	}
+
+	x, y, err := u.window.GetPos()
+	if err != nil {
+		return err
+	}
+	w, h, err := u.window.GetSize()
+	if err != nil {
+		return err
+	}
+	cpos, csize := image.Pt(x, y), image.Pt(w, h)
+
+	t := &u.windowMoveTarget
+	if !t.arrived {
+		t.arrived = cpos == pos && (size.X == invalidSize || size.Y == invalidSize || csize == size)
+		return nil
+	}
+
+	knownPos := slices.Contains(t.knownPos, cpos)
+	knownSize := slices.Contains(t.knownSize, csize)
+	for _, m := range theMonitors.append(nil) {
+		b := m.boundsInGLFWPixels
+		if cpos == b.Min {
+			knownPos = true
+		}
+		if csize == b.Size() {
+			knownSize = true
+		}
+	}
+	if knownPos && knownSize {
+		return nil
+	}
+	t.monitor = nil
+	u.currentMonitorCache.invalidate()
+	return nil
 }
 
 // pendingWindowMove returns the target of the last window move, if the move might not be applied yet.
@@ -1923,6 +2036,9 @@ func (u *glfwBackend) setFullscreen(fullscreen bool) error {
 
 		w, h, err := u.window.GetSize()
 		if err != nil {
+			return err
+		}
+		if err := u.observeWindowMove(); err != nil {
 			return err
 		}
 		// Restore the window to the size it is being resized to, if the move is still pending (#4128).
