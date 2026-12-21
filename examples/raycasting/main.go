@@ -281,7 +281,7 @@ func (g *Game) Draw(screen *ebiten.Image) {
 
 	ebitenutil.DebugPrintAt(screen, "WASD: move", 160, 0)
 	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("TPS: %0.2f", ebiten.ActualTPS()), 51, 51)
-	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("Rays: 2*%d", len(rays)/2), padding, 222)
+	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("Rays: %d", len(rays)), padding, 222)
 }
 
 func (g *Game) Layout(outsideWidth, outsideHeight int) (int, int) {
