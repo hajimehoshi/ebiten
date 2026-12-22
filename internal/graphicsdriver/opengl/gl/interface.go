@@ -70,6 +70,7 @@ type Context interface {
 	GetProgrami(program uint32, pname uint32) int
 	GetShaderInfoLog(shader uint32) string
 	GetShaderi(shader uint32, pname uint32) int
+	GetString(name uint32) string
 	GetUniformLocation(program uint32, name string) int32
 	IsProgram(program uint32) bool
 	LinkProgram(program uint32)
