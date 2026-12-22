@@ -68,6 +68,8 @@ type platformWindowState struct {
 	// duplicate key events generated for some keys by ibus
 	keyPressTimes [256]_Time
 
+	motifHints [5]_Culong
+
 	// _NET_WM_SYNC_REQUEST frame synchronization counter (0 when unsupported).
 	// It is set once at window creation and cleared at destruction, both on the
 	// main thread outside the game loop, so it needs no synchronization.

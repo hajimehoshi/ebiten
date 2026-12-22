@@ -319,6 +319,13 @@ func updateWindowHints(window *Window) {
 		}
 	}
 
+	// KWin can cancel a pending synchronized resize when _MOTIF_WM_HINTS
+	// is rewritten, even if the hints are unchanged (#4145).
+	if hints == window.platform.motifHints {
+		return
+	}
+	window.platform.motifHints = hints
+
 	xChangePropertyGeneric(_glfw.platformWindow.display, window.platform.handle,
 		_glfw.platformWindow.MOTIF_WM_HINTS,
 		_glfw.platformWindow.MOTIF_WM_HINTS,
