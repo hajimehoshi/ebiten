@@ -237,6 +237,11 @@ func (p *Page) Size() (int, int) {
 }
 
 func (p *Page) Alloc(width, height int) *Node {
+	return p.AllocWithMaxGrowth(width, height, -1)
+}
+
+// AllocWithMaxGrowth limits the increase in page area; a negative limit allows unlimited growth.
+func (p *Page) AllocWithMaxGrowth(width, height int, maxGrowth int64) *Node {
 	if width <= 0 || height <= 0 {
 		panic("packing: width and height must be > 0")
 	}
@@ -245,7 +250,7 @@ func (p *Page) Alloc(width, height int) *Node {
 		w, h := p.allocatableSize()
 		p.root = newFreeLeaf(image.Rect(0, 0, w, h), nil)
 	}
-	return p.extendAndAlloc(width, height)
+	return p.extendAndAlloc(width, height, maxGrowth)
 }
 
 func (p *Page) Free(node *Node) {
@@ -294,7 +299,7 @@ func walk(n *Node, f func(n *Node) error) error {
 	return nil
 }
 
-func (p *Page) extendAndAlloc(width, height int) *Node {
+func (p *Page) extendAndAlloc(width, height int, maxGrowth int64) *Node {
 	if n := alloc(p.root, width, height); n != nil {
 		return n
 	}
@@ -320,6 +325,10 @@ func (p *Page) extendAndAlloc(width, height int) *Node {
 					panic(fmt.Sprintf("packing: too big extension: allocating size: (%d, %d), current size: (%d, %d), new size: (%d, %d), (i, j): (%d, %d), max size: %d", width, height, p.width, p.height, newWidth, newHeight, i, j, p.maxSize))
 				}
 				continue
+			}
+
+			if maxGrowth >= 0 && int64(newWidth)*int64(newHeight)-int64(p.width)*int64(p.height) > maxGrowth {
+				return nil
 			}
 
 			rollback := p.extend(newWidth, newHeight)
