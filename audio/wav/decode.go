@@ -357,11 +357,12 @@ chunks:
 	default:
 		return nil, fmt.Errorf("wav: unsupported bits per sample: %d", bitsPerSample)
 	}
-	// A source already in stereo 16bit is converted too, so that a read returns whole samples.
-	s = convert.NewStereoI16ReadSeeker(s, mono, format)
-
+	// Convert directly to float32 rather than discarding the low bits of 24-bit PCM first.
 	if bitDepthInBytes == bitDepthInBytesFloat32 {
-		s = convert.NewFloat32BytesReadSeekerFromInt16BytesReadSeeker(s)
+		s = convert.NewStereoF32ReadSeekerFromPCM(s, mono, format)
+	} else {
+		// A source already in stereo 16bit is converted too, so that a read returns whole samples.
+		s = convert.NewStereoI16ReadSeeker(s, mono, format)
 	}
 
 	// An unknown size stays -1 (see Stream.Length).

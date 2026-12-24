@@ -1783,3 +1783,41 @@ func TestResampledNonSeeker(t *testing.T) {
 		t.Error("failed seeks changed the decoded stream")
 	}
 }
+
+func TestDecodeF32S24Precision(t *testing.T) {
+	for _, channels := range []int{1, 2} {
+		t.Run(fmt.Sprintf("Channels=%d", channels), func(t *testing.T) {
+			samples := []int32{1, -1, -1 << 23, 1<<23 - 1}
+			var data, want []byte
+			for _, v := range samples {
+				data = append(data, byte(v), byte(v>>8), byte(v>>16))
+				bits := math.Float32bits(float32(v) / (1 << 23))
+				want = binary.LittleEndian.AppendUint32(want, bits)
+				if channels == 1 {
+					want = binary.LittleEndian.AppendUint32(want, bits)
+				}
+			}
+			s, err := wav.DecodeF32(bytes.NewReader(pcmWavFile(channels, 24, data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("decoded data: got %x, want %x", got, want)
+			}
+			if pos, err := s.Seek(8, io.SeekStart); err != nil || pos != 8 {
+				t.Fatalf("Seek: got (%d, %v), want (8, nil)", pos, err)
+			}
+			got, err = io.ReadAll(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want[8:]) {
+				t.Errorf("decoded data after seeking: got %x, want %x", got, want[8:])
+			}
+		})
+	}
+}

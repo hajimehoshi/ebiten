@@ -15,8 +15,10 @@
 package convert
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/mathutil"
 )
@@ -29,25 +31,36 @@ const (
 	FormatS24
 )
 
-type StereoI16ReadSeeker struct {
-	source io.ReadSeeker
-	mono   bool
-	format Format
-	eof    bool
+type StereoPCMReadSeeker struct {
+	source          io.ReadSeeker
+	mono            bool
+	format          Format
+	outputFrameSize int
+	eof             bool
 	// buf holds the bytes read from the source but not converted yet. A short destination buffer can
 	// leave a whole source frame pending.
 	buf []byte
 }
 
-func NewStereoI16ReadSeeker(source io.ReadSeeker, mono bool, format Format) *StereoI16ReadSeeker {
-	return &StereoI16ReadSeeker{
-		source: source,
-		mono:   mono,
-		format: format,
+func NewStereoI16ReadSeeker(source io.ReadSeeker, mono bool, format Format) *StereoPCMReadSeeker {
+	return &StereoPCMReadSeeker{
+		source:          source,
+		mono:            mono,
+		format:          format,
+		outputFrameSize: 4,
 	}
 }
 
-func (s *StereoI16ReadSeeker) Read(b []byte) (int, error) {
+func NewStereoF32ReadSeekerFromPCM(source io.ReadSeeker, mono bool, format Format) *StereoPCMReadSeeker {
+	return &StereoPCMReadSeeker{
+		source:          source,
+		mono:            mono,
+		format:          format,
+		outputFrameSize: 8,
+	}
+}
+
+func (s *StereoPCMReadSeeker) Read(b []byte) (int, error) {
 	frameSize := int(s.sourceFrameSize())
 	if s.eof && len(s.buf) < frameSize {
 		return 0, io.EOF
@@ -56,7 +69,7 @@ func (s *StereoI16ReadSeeker) Read(b []byte) (int, error) {
 		return 0, nil
 	}
 	// Buffer at least one sample to distinguish EOF from a short destination buffer.
-	l := max(len(b)/4, 1) * frameSize
+	l := max(len(b)/s.outputFrameSize, 1) * frameSize
 
 	// Read source bytes. Keep reading until one frame is available so that a source returning
 	// less than one frame at a time doesn't make Read return (0, nil).
@@ -81,7 +94,7 @@ func (s *StereoI16ReadSeeker) Read(b []byte) (int, error) {
 		}
 	}
 
-	if len(b) < 4 {
+	if len(b) < s.outputFrameSize {
 		if readErr != nil {
 			return 0, readErr
 		}
@@ -93,7 +106,17 @@ func (s *StereoI16ReadSeeker) Read(b []byte) (int, error) {
 
 	// Convert the whole frames and fill b. An incomplete frame is left for the next read.
 	frames := len(s.buf) / frameSize
-	if s.mono {
+	if s.outputFrameSize == 8 {
+		for i := range frames {
+			left := pcmToFloat32(s.buf[i*frameSize:], s.format)
+			right := left
+			if !s.mono {
+				right = pcmToFloat32(s.buf[i*frameSize+frameSize/2:], s.format)
+			}
+			binary.LittleEndian.PutUint32(b[8*i:], math.Float32bits(left))
+			binary.LittleEndian.PutUint32(b[8*i+4:], math.Float32bits(right))
+		}
+	} else if s.mono {
 		switch s.format {
 		case FormatU8:
 			for i := range frames {
@@ -145,7 +168,7 @@ func (s *StereoI16ReadSeeker) Read(b []byte) (int, error) {
 	copy(s.buf, s.buf[frames*frameSize:])
 	s.buf = s.buf[:len(s.buf)-frames*frameSize]
 
-	n := frames * 4
+	n := frames * s.outputFrameSize
 	if readErr != nil {
 		return n, readErr
 	}
@@ -155,8 +178,24 @@ func (s *StereoI16ReadSeeker) Read(b []byte) (int, error) {
 	return n, nil
 }
 
+// pcmToFloat32 converts a single integer PCM channel sample without reducing its precision.
+func pcmToFloat32(b []byte, format Format) float32 {
+	switch format {
+	case FormatU8:
+		return float32(int(b[0])-128) / (1 << 7)
+	case FormatS16:
+		return float32(int16(binary.LittleEndian.Uint16(b))) / (1 << 15)
+	case FormatS24:
+		// Sign extend the 24-bit value by making its high byte signed.
+		v := int32(b[0]) | int32(b[1])<<8 | int32(int8(b[2]))<<16
+		return float32(v) / (1 << 23)
+	default:
+		panic("not reached")
+	}
+}
+
 // sourceFrameSize returns the byte size of one frame of the source.
-func (s *StereoI16ReadSeeker) sourceFrameSize() int64 {
+func (s *StereoPCMReadSeeker) sourceFrameSize() int64 {
 	var size int64
 	switch s.format {
 	case FormatU8:
@@ -173,11 +212,11 @@ func (s *StereoI16ReadSeeker) sourceFrameSize() int64 {
 }
 
 // presentedPosition returns the output byte position, or (0, false) if it overflows int64.
-func (s *StereoI16ReadSeeker) presentedPosition(pos int64) (int64, bool) {
-	return mathutil.MulDiv(pos, 4, s.sourceFrameSize())
+func (s *StereoPCMReadSeeker) presentedPosition(pos int64) (int64, bool) {
+	return mathutil.MulDiv(pos, int64(s.outputFrameSize), s.sourceFrameSize())
 }
 
-func (s *StereoI16ReadSeeker) Seek(offset int64, whence int) (int64, error) {
+func (s *StereoPCMReadSeeker) Seek(offset int64, whence int) (int64, error) {
 	// Resolve the requested position before rounding the offset down to a frame boundary.
 	var base int64
 	ok := true
@@ -227,7 +266,7 @@ func (s *StereoI16ReadSeeker) Seek(offset int64, whence int) (int64, error) {
 		return 0, fmt.Errorf("convert: invalid seek position")
 	}
 
-	sourceOffset, ok := mathutil.Mul(mathutil.FloorDiv(offset, 4), s.sourceFrameSize())
+	sourceOffset, ok := mathutil.Mul(mathutil.FloorDiv(offset, int64(s.outputFrameSize)), s.sourceFrameSize())
 	if !ok {
 		return 0, fmt.Errorf("convert: source position overflows int64")
 	}
