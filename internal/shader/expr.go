@@ -1177,33 +1177,16 @@ func (cs *compileState) parseExpr(block *block, fname string, expr ast.Expr, mar
 			}
 
 			expr := exprs[0]
-			if expr.Const == nil {
-				if !canAssign(&t.Sub[0], &ets[0], expr.Const) {
-					cs.addError(e.Pos(), fmt.Sprintf("cannot use type %s as type %s in array literal", ets[0].String(), t.Sub[0].String()))
-					return nil, nil, nil, false
-				}
-			} else {
+			if !canAssign(&t.Sub[0], &ets[0], expr.Const) {
+				cs.addError(e.Pos(), fmt.Sprintf("cannot use type %s as type %s in array literal", typeString(ets[0], expr.Const), t.Sub[0].String()))
+				return nil, nil, nil, false
+			}
+			if expr.Const != nil {
 				switch t.Sub[0].Main {
-				case shaderir.Bool:
-					if expr.Const.Kind() != gconstant.Bool {
-						cs.addError(e.Pos(), fmt.Sprintf("cannot convert %s to type bool", expr.Const.String()))
-						return nil, nil, nil, false
-					}
 				case shaderir.Int:
-					if !canTruncateToInteger(expr.Const) {
-						cs.addError(e.Pos(), fmt.Sprintf("constant %s truncated to integer", expr.Const.String()))
-						return nil, nil, nil, false
-					}
 					expr.Const = gconstant.ToInt(expr.Const)
 				case shaderir.Float:
-					if !canTruncateToFloat(expr.Const) {
-						cs.addError(e.Pos(), fmt.Sprintf("constant %s truncated to float", expr.Const.String()))
-						return nil, nil, nil, false
-					}
 					expr.Const = gconstant.ToFloat(expr.Const)
-				default:
-					cs.addError(e.Pos(), fmt.Sprintf("constant %s cannot be used for the array type %s", expr.Const.String(), t.String()))
-					return nil, nil, nil, false
 				}
 			}
 

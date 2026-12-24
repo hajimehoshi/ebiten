@@ -927,6 +927,26 @@ func TestCompileCompositeLitElementType(t *testing.T) {
 			err:  true,
 		},
 		{
+			stmt: "_ = [1]int{float(1)}",
+			err:  true,
+		},
+		{
+			stmt: "const x int = 1; _ = [1]float{x}",
+			err:  true,
+		},
+		{
+			stmt: "const x = 1.0; _ = [1]int{x}",
+			err:  false,
+		},
+		{
+			stmt: "const x int = 1; _ = [1]int{x}",
+			err:  false,
+		},
+		{
+			stmt: "const x float = 1; _ = [1]float{x}",
+			err:  false,
+		},
+		{
 			stmt: "b := true; _ = [2]float{b, 2}",
 			err:  true,
 		},
