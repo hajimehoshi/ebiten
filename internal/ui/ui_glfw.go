@@ -60,7 +60,8 @@ type glfwBackend struct {
 
 	window *glfw.Window
 
-	customCursorScale float64
+	customCursorSupported bool
+	customCursorScale     float64
 
 	// customCursor is accessed only on the main thread.
 	customCursor *glfw.Cursor
@@ -561,6 +562,14 @@ func (u *glfwBackend) currentCursor() *glfw.Cursor {
 	return glfwSystemCursors[u.getCursorShape()]
 }
 
+func discardCustomCursor(shape *CustomCursorShape) error {
+	if shape != nil {
+		shape.img = nil
+	}
+
+	return nil
+}
+
 // Scale from the original snapshot, not the previous monitor's bitmap.
 func scaleCursorImage(img *image.NRGBA, hotspot image.Point, scale float64) (*image.NRGBA, image.Point) {
 	if scale == 1 {
@@ -579,6 +588,10 @@ func scaleCursorImage(img *image.NRGBA, hotspot image.Point, scale float64) (*im
 }
 
 func (u *glfwBackend) updateCustomCursor(shape *CustomCursorShape) error {
+	if !u.customCursorSupported {
+		return discardCustomCursor(shape)
+	}
+
 	type args struct {
 		u       *glfwBackend
 		shape   *CustomCursorShape
@@ -1101,6 +1114,11 @@ func (u *glfwBackend) initOnMainThread(options *RunOptions) (err error) {
 			err = errors.Join(err, u.terminateGLFW())
 		}
 	}()
+
+	u.customCursorSupported, err = glfw.CustomCursorSupported()
+	if err != nil {
+		return err
+	}
 
 	// Center the window on the monitor if the position was not explicitly set.
 	if !options.WindowPositionSet {

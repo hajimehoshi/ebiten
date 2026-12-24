@@ -3265,6 +3265,10 @@ func platformGetKeyScancode(key Key) int {
 	return _glfw.platformWindow.scancodes[key]
 }
 
+func platformCustomCursorSupported() bool {
+	return _glfw.platformWindow.xcursor.handle != 0
+}
+
 func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 	b := img.Bounds()
 	w := b.Dx()

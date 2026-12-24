@@ -760,7 +760,7 @@ func (r *remoteBackend) KeyName(key Key) string {
 }
 
 func (r *remoteBackend) updateWindowImagesIfNeeded() error {
-	return nil
+	return r.customCursorShape.apply(discardCustomCursor)
 }
 
 func (r *remoteBackend) IsFocused() bool {

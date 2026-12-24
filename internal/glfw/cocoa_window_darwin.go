@@ -1906,6 +1906,10 @@ func (w *Window) platformSetCursorMode(mode int) error {
 	return nil
 }
 
+func platformCustomCursorSupported() bool {
+	return true
+}
+
 func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 	pool := cocoa.NSAutoreleasePool_new()
 	defer pool.Release()
