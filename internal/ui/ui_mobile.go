@@ -423,7 +423,7 @@ func (u *UserInterface) ScheduleFrame() {
 	}
 }
 
-func (u *UserInterface) updateIconIfNeeded() error {
+func (u *UserInterface) updateWindowImagesIfNeeded() error {
 	return nil
 }
 

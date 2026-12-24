@@ -246,9 +246,9 @@ func (c *context) updateFrameImpl(graphicsDriver graphicsdriver.Graphics, update
 		c.updateCalled = true
 	}
 
-	// Update window icons during a frame, since an icon might be *ebiten.Image and
-	// getting pixels from it needs to be in a frame (#1468).
-	if err := ui.updateIconIfNeeded(); err != nil {
+	// Window icons and cursors can be *ebiten.Image, whose pixels must be read
+	// during a frame (#1468).
+	if err := ui.updateWindowImagesIfNeeded(); err != nil {
 		return false, err
 	}
 

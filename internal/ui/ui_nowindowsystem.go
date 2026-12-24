@@ -258,8 +258,8 @@ func (b *noWindowSystemBackend) KeyName(key Key) string {
 	return ""
 }
 
-func (b *noWindowSystemBackend) updateIconIfNeeded() error {
-	return nil
+func (b *noWindowSystemBackend) updateWindowImagesIfNeeded() error {
+	return b.customCursorShape.apply(discardCustomCursor)
 }
 
 func (b *noWindowSystemBackend) IsFocused() bool {
