@@ -3576,3 +3576,31 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 		Uniforms: map[string]any{"TintColor": nil},
 	})
 }
+
+func TestShaderReturnNamedResults(t *testing.T) {
+	s, err := ebiten.NewShader([]byte(`//kage:unit pixels
+package main
+
+func reorder() (a, b float) {
+	a = 0
+	b = 1
+	return b, a*a
+}
+
+func Fragment() vec4 {
+	a, b := reorder()
+	return vec4(a, b, 0, 1)
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Dispose()
+
+	dst := ebiten.NewImage(1, 1)
+	defer dst.Deallocate()
+	dst.DrawRectShader(1, 1, s, nil)
+	if got, want := dst.At(0, 0).(color.RGBA), (color.RGBA{R: 0xff, A: 0xff}); got != want {
+		t.Errorf("pixel: got %v, want %v", got, want)
+	}
+}
