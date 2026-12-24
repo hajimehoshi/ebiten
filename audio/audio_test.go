@@ -1119,3 +1119,45 @@ func TestRewindSeekableBeforeDeviceCreation(t *testing.T) {
 		t.Error("Rewind must not create the audio device")
 	}
 }
+
+func TestResampleReaderDeclaredLength(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		bytesPerFrame int
+		nonzeroFrame  []byte
+		resample      func(io.Reader, int64, int, int) io.Reader
+	}{
+		{
+			name:          "Int16",
+			bytesPerFrame: 4,
+			nonzeroFrame:  []byte{0xff, 0x7f, 0xff, 0x7f},
+			resample:      audio.ResampleReader,
+		},
+		{
+			name:          "Float32",
+			bytesPerFrame: 8,
+			nonzeroFrame:  []byte{0, 0, 0x80, 0x3f, 0, 0, 0x80, 0x3f},
+			resample:      audio.ResampleReaderF32,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, frames := range []int{32, 4096} {
+				t.Run(strconv.Itoa(frames), func(t *testing.T) {
+					length := frames * c.bytesPerFrame
+					src := bytes.NewBuffer(append(make([]byte, length), bytes.Repeat(c.nonzeroFrame, frames)...))
+					r := c.resample(src, int64(length), 24000, 48000)
+					got, err := io.ReadAll(r)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !bytes.Equal(got, make([]byte, length*2)) {
+						t.Errorf("resampling silent source: got non-silent data or wrong length (%d)", len(got))
+					}
+					if got, want := src.Len(), length; got != want {
+						t.Errorf("remaining source bytes: got %d, want %d", got, want)
+					}
+				})
+			}
+		})
+	}
+}

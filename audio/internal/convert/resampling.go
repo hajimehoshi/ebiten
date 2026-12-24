@@ -304,11 +304,17 @@ func (r *Resampling) block(index int64) ([]float64, []float64, error) {
 	sizePerSample := int64(r.bytesPerSample())
 	if _, ok := r.srcBufL[index]; !ok {
 		blockStart := index * resamplingBlockFrames * sizePerSample
-		buf := make([]byte, resamplingBlockFrames*sizePerSample)
+		blockSize := resamplingBlockFrames * sizePerSample
+		readSize := blockSize
+		if length := r.srcLength(); length >= 0 {
+			// Frames outside the source length are silence, even when the reader has more data.
+			readSize = min(readSize, max(0, length-blockStart))
+		}
+		buf := make([]byte, readSize)
 		var c int
 		if r.partialSrcBuf != nil && r.partialSrcBlock == index {
 			c = copy(buf, r.partialSrcBuf)
-		} else if !r.lastReadSrcBlockValid || r.lastReadSrcBlock+1 != index {
+		} else if len(buf) > 0 && (!r.lastReadSrcBlockValid || r.lastReadSrcBlock+1 != index) {
 			seeker, ok := r.source.(io.Seeker)
 			if !ok {
 				return nil, nil, fmt.Errorf("convert: source must be io.Seeker: %w", errors.ErrUnsupported)
@@ -355,9 +361,9 @@ func (r *Resampling) block(index int64) ([]float64, []float64, error) {
 				return nil, nil, err
 			}
 		}
-		if c == len(buf) {
+		if c == len(buf) && c > 0 {
 			r.lastReadSrcBlock = index
-			r.lastReadSrcBlockValid = true
+			r.lastReadSrcBlockValid = int64(c) == blockSize
 		}
 		if c > 0 {
 			r.srcReadEnd = max(r.srcReadEnd, blockStart+int64(c))
