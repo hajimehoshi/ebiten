@@ -216,6 +216,7 @@ func doBind(args []string, flagset *flag.FlagSet, buildOS string) error {
 	flagsetArgs := flagset.Args()
 	if len(flagsetArgs) == 0 {
 		flagsetArgs = []string{"."}
+		args = append(args, ".")
 	}
 	pkgs, err := packages.Load(cfg, flagsetArgs[0])
 	if err != nil {
