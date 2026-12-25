@@ -202,6 +202,72 @@ func TestGlyphImageCacheSideways(t *testing.T) {
 	}
 }
 
+func TestSidewaysGlyphCachesAcrossOffsets(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "MPLUS1p-Regular.ttf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	face := func(t *testing.T, size float64) *text.GoTextFace {
+		t.Helper()
+		return &text.GoTextFace{
+			Source:    newGoTextFaceSourceForTest(t, data),
+			Size:      size,
+			Direction: text.DirectionTopToBottomAndRightToLeft,
+		}
+	}
+	lastGlyph := func(t *testing.T, f *text.GoTextFace, str string) text.LazyGlyph {
+		t.Helper()
+		glyphs := text.AppendLazyGlyphs(nil, str, f, nil)
+		if len(glyphs) != 2 {
+			t.Fatalf("%q: got %d glyphs, want 2", str, len(glyphs))
+		}
+		return glyphs[1]
+	}
+
+	t.Run("bounds", func(t *testing.T) {
+		const size = 40
+		warmFace := face(t, size)
+		first := lastGlyph(t, warmFace, "D\u030a")
+		got := lastGlyph(t, warmFace, "E\u030a")
+		want := lastGlyph(t, face(t, size), "E\u030a")
+		if first.GID != got.GID || first.OriginOffsetY == got.OriginOffsetY {
+			t.Fatal("expected the same glyph with different shaping offsets")
+		}
+		if got.ImageBounds != want.ImageBounds {
+			t.Errorf("image bounds = %v, want %v", got.ImageBounds, want.ImageBounds)
+		}
+	})
+
+	t.Run("image", func(t *testing.T) {
+		const size = 12
+		warmFace := face(t, size)
+		first := lastGlyph(t, warmFace, "O\u030a")
+		if first.Image() == nil {
+			t.Fatal("expected an image for the first glyph")
+		}
+		got := lastGlyph(t, warmFace, "Q\u030a")
+		want := lastGlyph(t, face(t, size), "Q\u030a")
+		if first.GID != got.GID || first.OriginOffsetY == got.OriginOffsetY {
+			t.Fatal("expected the same glyph with different shaping offsets")
+		}
+		gotImage, wantImage := got.Image(), want.Image()
+		if gotImage == nil || wantImage == nil {
+			t.Fatal("expected glyph images")
+		}
+		if gotImage.Bounds() != wantImage.Bounds() {
+			t.Errorf("image dimensions = %v, want %v", gotImage.Bounds(), wantImage.Bounds())
+			return
+		}
+		gotPixels := make([]byte, 4*gotImage.Bounds().Dx()*gotImage.Bounds().Dy())
+		wantPixels := make([]byte, len(gotPixels))
+		gotImage.ReadPixels(gotPixels)
+		wantImage.ReadPixels(wantPixels)
+		if !bytes.Equal(gotPixels, wantPixels) {
+			t.Error("glyph image differs after rendering with another shaping offset")
+		}
+	})
+}
+
 // variableFontData returns the bytes of a font with variation axes.
 func variableFontData(t *testing.T) []byte {
 	t.Helper()
