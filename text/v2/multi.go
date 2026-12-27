@@ -74,8 +74,13 @@ func NewMultiFace(faces ...Face) (*MultiFace, error) {
 // Metrics implements Face.
 func (m *MultiFace) Metrics() Metrics {
 	var mt Metrics
-	for _, f := range m.faces {
+	for i, f := range m.faces {
 		mt1 := f.Metrics()
+		if i == 0 {
+			// Line gaps can be negative, so start from the first face rather than zero.
+			mt.HLineGap = mt1.HLineGap
+			mt.VLineGap = mt1.VLineGap
+		}
 		mt.HLineGap = max(mt.HLineGap, mt1.HLineGap)
 		mt.HAscent = max(mt.HAscent, mt1.HAscent)
 		mt.HDescent = max(mt.HDescent, mt1.HDescent)
