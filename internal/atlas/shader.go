@@ -95,8 +95,8 @@ func NewShader(ir *shaderir.Program, name string) *Shader {
 	// compiling the shader before it is used (#3881).
 	// Before the game starts, the graphics driver is not available yet. Defer the creation until the
 	// first frame in this case.
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		appendDeferred(func() {
@@ -138,8 +138,8 @@ func (s *Shader) ensureShader() *graphicscommand.Shader {
 
 // Deallocate deallocates the internal state.
 func (s *Shader) Deallocate() {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		appendDeferred(func() {
@@ -153,8 +153,8 @@ func (s *Shader) Deallocate() {
 
 // IsInternalShaderCreatedForTesting reports whether the graphics driver has created the shader.
 func (s *Shader) IsInternalShaderCreatedForTesting() bool {
-	backendsM.Lock()
-	defer backendsM.Unlock()
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
 	return s.shader != nil && s.shader.IsCreatedForTesting()
 }
 

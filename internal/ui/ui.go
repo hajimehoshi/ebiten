@@ -264,6 +264,21 @@ func (u *UserInterface) setError(err error) {
 	}
 }
 
+// HasError reports whether an error that ends the game is recorded.
+func (u *UserInterface) HasError() bool {
+	return u.error() != nil
+}
+
+// SetReadPixelsError records err at a synchronous pixel read, which ends the game.
+func (u *UserInterface) SetReadPixelsError(err error) {
+	// A failed flush records the error that its read-backs complete with, and a read-back started after
+	// an error completes with the recorded error.
+	if errors.Is(u.error(), err) {
+		return
+	}
+	u.setError(err)
+}
+
 func (u *UserInterface) IsScreenClearedEveryFrame() bool {
 	return u.isScreenClearedEveryFrame.Load()
 }

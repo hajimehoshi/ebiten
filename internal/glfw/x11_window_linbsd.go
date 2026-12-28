@@ -319,6 +319,13 @@ func updateWindowHints(window *Window) {
 		}
 	}
 
+	// KWin can cancel a pending synchronized resize when _MOTIF_WM_HINTS
+	// is rewritten, even if the hints are unchanged (#4145).
+	if hints == window.platform.motifHints {
+		return
+	}
+	window.platform.motifHints = hints
+
 	xChangePropertyGeneric(_glfw.platformWindow.display, window.platform.handle,
 		_glfw.platformWindow.MOTIF_WM_HINTS,
 		_glfw.platformWindow.MOTIF_WM_HINTS,
@@ -2115,7 +2122,7 @@ func processEvent(event *_XEvent) error {
 			}
 		}
 
-		if window.platform.ic != 0 {
+		if window.platform.ic != 0 && !window.platform.inputMethodDisabled {
 			xSetICFocus(window.platform.ic)
 		}
 
@@ -2396,7 +2403,9 @@ func (w *Window) platformDestroyWindow() error {
 	}
 
 	if w.platform.ic != 0 {
-		xDestroyIC(w.platform.ic)
+		callInputMethod(func() {
+			xDestroyIC(w.platform.ic)
+		})
 		w.platform.ic = 0
 	}
 

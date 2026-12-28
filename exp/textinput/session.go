@@ -328,5 +328,6 @@ func (s *session) Cancel() {
 		return
 	}
 	s.markClosed(true)
-	theTextInput.abandonTarget()
+	theTextInput.backend().markIMEDiscardNeeded()
+	s.events.clearQueue()
 }

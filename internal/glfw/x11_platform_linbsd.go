@@ -43,6 +43,11 @@ type platformWindowState struct {
 	textInputCallback       TextInputCallback
 	textInputActiveCallback TextInputActiveCallback
 
+	// inputMethodDisabled reports whether the input context is kept unfocused
+	// even while the window has focus, so that the input method receives no key
+	// presses.
+	inputMethodDisabled bool
+
 	overrideRedirect bool
 	iconified        bool
 	maximized        bool
@@ -62,6 +67,8 @@ type platformWindowState struct {
 	// The time of the last KeyPress event per keycode, for discarding
 	// duplicate key events generated for some keys by ibus
 	keyPressTimes [256]_Time
+
+	motifHints [5]_Culong
 
 	// _NET_WM_SYNC_REQUEST frame synchronization counter (0 when unsupported).
 	// It is set once at window creation and cleared at destruction, both on the

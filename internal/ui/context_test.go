@@ -15,6 +15,9 @@
 package ui_test
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -145,5 +148,66 @@ func TestSkippedPresentationFlushesCommands(t *testing.T) {
 	}
 	if driver.images != frames+1 || driver.frames != frames+1 || driver.presents != 1 {
 		t.Errorf("after presentation resumes: images = %d, frames = %d, presents = %d; want %d, %d, 1", driver.images, driver.frames, driver.presents, frames+1, frames+1)
+	}
+}
+
+func appendLeafErrors(errs []error, err error) []error {
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		return appendLeafErrors(errs, e.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, err := range e.Unwrap() {
+			errs = appendLeafErrors(errs, err)
+		}
+		return errs
+	default:
+		return append(errs, err)
+	}
+}
+
+func TestUpdateErrorWithRecordedError(t *testing.T) {
+	errUpdate := errors.New("update")
+	errRecorded0 := errors.New("recorded 0")
+	errRecorded1 := errors.New("recorded 1")
+
+	cases := []struct {
+		name        string
+		recordedErr error
+		updateErr   error
+		want        []error
+	}{
+		{
+			name:        "termination",
+			recordedErr: errRecorded0,
+			updateErr:   fmt.Errorf("wrapped: %w", ui.RegularTermination),
+			want:        []error{errRecorded0},
+		},
+		{
+			name:        "another error",
+			recordedErr: errRecorded0,
+			updateErr:   errUpdate,
+			want:        []error{errUpdate, errRecorded0},
+		},
+		{
+			name:        "recorded error",
+			recordedErr: errRecorded0,
+			updateErr:   fmt.Errorf("wrapped: %w", errRecorded0),
+			want:        []error{errRecorded0},
+		},
+		{
+			name:        "one of the recorded errors",
+			recordedErr: errors.Join(errRecorded0, errRecorded1),
+			updateErr:   errRecorded0,
+			want:        []error{errRecorded0, errRecorded1},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := appendLeafErrors(nil, ui.UpdateGameForTest(c.recordedErr, c.updateErr))
+			if !slices.Equal(got, c.want) {
+				t.Errorf("got: %v, want: %v", got, c.want)
+			}
+		})
 	}
 }

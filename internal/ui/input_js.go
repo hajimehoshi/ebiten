@@ -18,6 +18,7 @@ import (
 	"math"
 	"regexp"
 	"syscall/js"
+	"time"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
@@ -425,7 +426,7 @@ func init() {
 		// the access (e.g., in an iframe without allow="keyboard-map"), which
 		// never recovers, so keep the layout map disabled. For the other
 		// errors, which are assumed to be transient, the map stays undefined
-		// so that the next tick retries (at most once per tick; see KeyName).
+		// so that a later tick or frame can retry (see KeyName).
 		if err.Type() == js.TypeObject && err.Get("name").String() == "SecurityError" {
 			jsKeyboardLayoutAvailable = false
 		}
@@ -444,13 +445,13 @@ func (u *UserInterface) KeyName(key Key) string {
 		return ""
 	}
 
-	// keyboardLayoutMap is reset every tick.
+	// Successful layout maps are cached until a frame expires them.
 	// Request the layout map at most once per tick even on failure, so that a
 	// failing request does not cause a new request for every KeyName call.
+	// If ticks are paused, a frame allows a retry after the expiration delay.
 	if u.keyboardLayoutMap.IsUndefined() && !u.keyboardLayoutMapRequested {
 		u.keyboardLayoutMapRequested = true
-		// Invoke getLayoutMap every tick to detect the keyboard change.
-		// TODO: Calling this every tick might be inefficient. Is there a way to detect a keyboard change?
+		u.keyboardLayoutMapTime = time.Now()
 		jsKeyboardGetLayoutMap.Invoke().Call("then", jsKeyboardGetLayoutMapThenCallback).Call("catch", jsKeyboardGetLayoutMapCatchCallback)
 		u.keyboardLayoutMap = <-jsKeyboardGetLayoutMapCh
 	}

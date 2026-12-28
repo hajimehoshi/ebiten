@@ -96,6 +96,7 @@ var (
 	xGetWindowAttributes       func(display uintptr, w _XID, attributes *_XWindowAttributes) int32
 	xGetWindowProperty         func(display uintptr, w _XID, property _Atom, longOffset, longLength _Clong, delete bool, reqType _Atom, actualTypeReturn *_Atom, actualFormatReturn *int32, nitemsReturn *_Culong, bytesAfterReturn *_Culong, propReturn *uintptr) int32
 	xGrabPointer               func(display uintptr, grabWindow _XID, ownerEvents bool, eventMask uint32, pointerMode, keyboardMode int32, confineTo _XID, cursor _XID, time _Time) int32
+	xGrabServer                func(display uintptr) int32
 	xIconifyWindow             func(display uintptr, w _XID, screen int32) int32
 	xInitThreads               func() int32
 	xInternAtom                func(display uintptr, atomName string, onlyIfExists bool) _Atom
@@ -132,6 +133,7 @@ var (
 	xTranslateCoordinates      func(display uintptr, srcW, destW _XID, srcX, srcY int32, destXReturn, destYReturn *int32, childReturn *_XID) bool
 	xUndefineCursor            func(display uintptr, w _XID) int32
 	xUngrabPointer             func(display uintptr, time _Time) int32
+	xUngrabServer              func(display uintptr) int32
 	xUnmapWindow               func(display uintptr, w _XID) int32
 	xUnsetICFocus              func(ic uintptr)
 	xWarpPointer               func(display uintptr, srcW, destW _XID, srcX, srcY int32, srcWidth, srcHeight uint32, destX, destY int32) int32
@@ -165,10 +167,18 @@ var (
 	// (XNDestroyCallback, NULL).
 	xSetIMValues func(im uintptr, k1 string, v1 *_XIMCallback, term uintptr) uintptr
 
+	// Variadic in C; bound with the argument shape used by this package
+	// (XNPreeditAttributes and its nested list, NULL).
+	xSetICValues func(ic uintptr, k1 string, v1 uintptr, term uintptr) uintptr
+
 	// Variadic in C; bound with the four preedit callbacks the on-the-spot
 	// input style registers. The names and values are passed by pointer
 	// because the returned list refers to them.
 	xVaCreateNestedList func(dummy int32, n1 *byte, v1 *_XIMCallback, n2 *byte, v2 *_XIMCallback, n3 *byte, v3 *_XIMCallback, n4 *byte, v4 *_XIMCallback, term uintptr) uintptr
+
+	// xVaCreateNestedListPoint is XVaCreateNestedList with the shape of a
+	// single XPoint attribute (XNSpotLocation).
+	xVaCreateNestedListPoint func(dummy int32, n1 *byte, v1 *_XPoint, term uintptr) uintptr
 
 	// setlocale from libc, resolved via RTLD_DEFAULT so that the libc soname
 	// (glibc vs musl) does not matter. setlocaleQuery is the same function
@@ -268,6 +278,7 @@ func initLibX11() error {
 	purego.RegisterLibFunc(&xGetWindowAttributes, lib, "XGetWindowAttributes")
 	purego.RegisterLibFunc(&xGetWindowProperty, lib, "XGetWindowProperty")
 	purego.RegisterLibFunc(&xGrabPointer, lib, "XGrabPointer")
+	purego.RegisterLibFunc(&xGrabServer, lib, "XGrabServer")
 	purego.RegisterLibFunc(&xIconifyWindow, lib, "XIconifyWindow")
 	purego.RegisterLibFunc(&xInitThreads, lib, "XInitThreads")
 	purego.RegisterLibFunc(&xInternAtom, lib, "XInternAtom")
@@ -292,6 +303,7 @@ func initLibX11() error {
 	purego.RegisterLibFunc(&xSetClassHint, lib, "XSetClassHint")
 	purego.RegisterLibFunc(&xSetErrorHandler, lib, "XSetErrorHandler")
 	purego.RegisterLibFunc(&xSetICFocus, lib, "XSetICFocus")
+	purego.RegisterLibFunc(&xSetICValues, lib, "XSetICValues")
 	purego.RegisterLibFunc(&xSetIMValues, lib, "XSetIMValues")
 	purego.RegisterLibFunc(&xSetInputFocus, lib, "XSetInputFocus")
 	purego.RegisterLibFunc(&xSetLocaleModifiers, lib, "XSetLocaleModifiers")
@@ -305,9 +317,11 @@ func initLibX11() error {
 	purego.RegisterLibFunc(&xTranslateCoordinates, lib, "XTranslateCoordinates")
 	purego.RegisterLibFunc(&xUndefineCursor, lib, "XUndefineCursor")
 	purego.RegisterLibFunc(&xUngrabPointer, lib, "XUngrabPointer")
+	purego.RegisterLibFunc(&xUngrabServer, lib, "XUngrabServer")
 	purego.RegisterLibFunc(&xUnmapWindow, lib, "XUnmapWindow")
 	purego.RegisterLibFunc(&xUnsetICFocus, lib, "XUnsetICFocus")
 	purego.RegisterLibFunc(&xVaCreateNestedList, lib, "XVaCreateNestedList")
+	purego.RegisterLibFunc(&xVaCreateNestedListPoint, lib, "XVaCreateNestedList")
 	purego.RegisterLibFunc(&xWarpPointer, lib, "XWarpPointer")
 	purego.RegisterLibFunc(&xkbFreeKeyboard, lib, "XkbFreeKeyboard")
 	purego.RegisterLibFunc(&xkbFreeNames, lib, "XkbFreeNames")

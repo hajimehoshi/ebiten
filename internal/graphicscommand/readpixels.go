@@ -275,10 +275,9 @@ func (q *commandQueue) abortQueuedReadPixels(err error) {
 }
 
 // abortReadPixels completes the read-backs pending or queued so far with err.
-// The caller must hold the atlas backend mutex.
+// Commands must not be recorded during abortReadPixels.
 func (c *commandQueueManager) abortReadPixels(err error) {
-	// Commands are recorded under the atlas backend mutex, so the current queue cannot change
-	// while the render thread walks it.
+	// The current queue does not change while the render thread walks it.
 	q := c.current
 	thread.Call(theRenderThread, func() {
 		q.abortQueuedReadPixels(err)

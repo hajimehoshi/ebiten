@@ -96,6 +96,30 @@ func FlushCommandsAndWaitForTesting(driver graphicsdriver.Graphics, present bool
 	return c.flushCommandsAndWait(true, present, driver, false, 60)
 }
 
+type gameForTest struct {
+	Game
+
+	ui          *UserInterface
+	recordedErr error
+	updateErr   error
+}
+
+func (g *gameForTest) Update() error {
+	g.ui.setError(g.recordedErr)
+	return g.updateErr
+}
+
+// UpdateGameForTest returns the error that ends a game whose Update records recordedErr and returns updateErr.
+func UpdateGameForTest(recordedErr, updateErr error) error {
+	var u UserInterface
+	c := newContext(&gameForTest{
+		ui:          &u,
+		recordedErr: recordedErr,
+		updateErr:   updateErr,
+	}, false)
+	return c.updateGame(&u)
+}
+
 func (i *InputState) NextInputTime() InputTime {
 	return i.nextInputTime()
 }

@@ -20,12 +20,14 @@ import (
 	"image"
 	"math"
 	"structs"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego/cstrings"
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/internal/hook"
 	"github.com/hajimehoshi/ebiten/v2/internal/objcutil"
 	"github.com/hajimehoshi/ebiten/v2/internal/ui"
 )
@@ -46,9 +48,93 @@ type textInputImpl struct {
 	// handled, held until the IME has finished with the key, or nil.
 	// Accessed on the main thread only.
 	heldCommit *textInputState
+
+	// discardNeeded reports whether the IME can still hold marked text for a
+	// session that ended without the IME committing, to be discarded when the
+	// next session starts. Written on both the game thread and the main
+	// thread, read on the main thread.
+	discardNeeded atomic.Bool
+
+	// clientFocused reports whether a session made the text input client the
+	// first responder and it has not resigned since. Written on the main
+	// thread, read on the game thread.
+	clientFocused atomic.Bool
+
+	// closedTicks counts consecutive ticks without an active session while the
+	// client is focused; see releaseClientIfIdle. Accessed on the game thread
+	// only.
+	closedTicks int
 }
 
+func init() {
+	hook.AppendHookOnBeforeUpdate(func() error {
+		theTextInputImpl.releaseClientIfIdle()
+		return nil
+	})
+}
+
+// markIMEDiscardNeeded is called on the game thread.
 func (t *textInputImpl) markIMEDiscardNeeded() {
+	t.discardNeeded.Store(true)
+}
+
+// releaseClientIfIdle gives the first responder back to the content view once
+// the caller stops inputting text, so that text typed without a session does
+// not reach the next one (#4100).
+//
+// releaseClientIfIdle is called on the game thread before Update.
+func (t *textInputImpl) releaseClientIfIdle() {
+	if !t.clientFocused.Load() {
+		t.closedTicks = 0
+		return
+	}
+	// A commit closes the event channel while the session stays active until
+	// the caller drains it, so the active session, not the channel, tells
+	// whether the caller is inputting text.
+	if t.events.getActiveSession() != nil {
+		t.closedTicks = 0
+		return
+	}
+	t.closedTicks++
+	// This runs before Update, where text inputting reopens. Finishing text
+	// inputting in one tick and reopening it in the next leaves one tick
+	// closed, so two mean the caller stopped.
+	if t.closedTicks < 2 {
+		return
+	}
+	t.closedTicks = 0
+	ebiten.RunOnMainThread(t.releaseClient)
+}
+
+// releaseClient discards the IME's composition and makes the content view the
+// first responder again, so that keys typed without a session no longer reach
+// the text input client.
+//
+// releaseClient must be called on the main thread.
+func (t *textInputImpl) releaseClient() {
+	tc := theTextInputClient
+	window := objc.ID(ui.Get().CocoaWindowOnMainThread())
+	// The first responder may have moved elsewhere, which is not to be taken
+	// from it.
+	if tc == 0 || window == 0 || window.Send(sel_firstResponder) != tc {
+		t.clientFocused.Store(false)
+		return
+	}
+
+	if t.marked {
+		if ctx := tc.Send(sel_inputContext); ctx != 0 {
+			ctx.Send(sel_discardMarkedText)
+		}
+		t.marked = false
+	}
+	// Resigning clears clientFocused. Should the client keep the first
+	// responder, the flag stays set and the next idle ticks try again.
+	window.Send(sel_makeFirstResponder, window.Send(sel_contentView))
+
+	// Discarding the composition or resigning can make the IME report text
+	// synchronously, and the states queued so far are for a caller that has
+	// stopped inputting text.
+	t.events.clearQueue()
 }
 
 func (t *textInputImpl) Start(bounds image.Rectangle, _, _ string) (<-chan textInputState, func()) {
@@ -142,6 +228,7 @@ var (
 	sel_convertRectToScreen  = objc.RegisterName("convertRectToScreen:")
 	sel_frame                = objc.RegisterName("frame")
 	sel_init                 = objc.RegisterName("init")
+	sel_firstResponder       = objc.RegisterName("firstResponder")
 	sel_makeFirstResponder   = objc.RegisterName("makeFirstResponder:")
 	sel_setFrame             = objc.RegisterName("setFrame:")
 	sel_window               = objc.RegisterName("window")
@@ -209,17 +296,23 @@ func (t *textInputImpl) start(bounds image.Rectangle) (<-chan textInputState, fu
 	contentView := window.Send(sel_contentView)
 	contentView.Send(sel_addSubview, tc)
 	window.Send(sel_makeFirstResponder, tc)
+	t.clientFocused.Store(window.Send(sel_firstResponder) == tc)
 
-	// Discard marked text left over from a previous session. The text input
-	// client is shared, so otherwise a previously focused field's uncommitted
-	// composition would continue into this session (#3463). This runs at
-	// session start, not teardown, because a new session can begin before the
-	// previous field ends its own.
-	if t.marked {
-		if ctx := tc.Send(sel_inputContext); ctx != 0 {
-			ctx.Send(sel_discardMarkedText)
+	// Discard marked text left over from a session that ended without the IME
+	// committing. The text input client is shared, so otherwise a previously
+	// focused field's uncommitted composition would continue into this session
+	// (#3463).
+	//
+	// Marked text alone does not tell that: a key that commits a composition
+	// can start the next one in the same key-down, after the commit ended the
+	// session. That composition is for this session (#4106).
+	if t.discardNeeded.CompareAndSwap(true, false) {
+		if t.marked {
+			if ctx := tc.Send(sel_inputContext); ctx != 0 {
+				ctx.Send(sel_discardMarkedText)
+			}
+			t.marked = false
 		}
-		t.marked = false
 
 		// The queued composition states describe the discarded marked text,
 		// and replaying them would show a composition the IME no longer holds.
@@ -538,5 +631,16 @@ func keyDown(self objc.ID, cmd objc.SEL, event objc.ID) {
 
 func resignFirstResponder(self objc.ID, cmd objc.SEL) bool {
 	theTextInputImpl.endIfNeeded()
-	return objcutil.SendSuper[bool](self, class_EbitengineTextInputClient, cmd)
+	ok := objcutil.SendSuper[bool](self, class_EbitengineTextInputClient, cmd)
+	// This ended the session without the IME committing, so the marked text the
+	// IME still holds is not for the next session.
+	if theTextInputImpl.marked {
+		theTextInputImpl.discardNeeded.Store(true)
+	}
+	// A client that keeps the first responder stays focused, so that releasing
+	// it is tried again.
+	if ok {
+		theTextInputImpl.clientFocused.Store(false)
+	}
+	return ok
 }

@@ -100,11 +100,12 @@ func (v *goTextOutputCacheValue) ensureGlyphs(g *GoTextFaceSource, text string, 
 }
 
 type goTextGlyphImageCacheKey struct {
-	gid        opentype.GID
-	xoffset    fixed.Int26_6
-	yoffset    fixed.Int26_6
-	variations string
-	sideways   bool
+	gid             opentype.GID
+	xoffset         fixed.Int26_6
+	yoffset         fixed.Int26_6
+	variations      string
+	sideways        bool
+	sidewaysYOffset fixed.Int26_6
 }
 
 // glyphImageCachesSoftLimit indicates the soft limit of the number of the caches, one per face size.
@@ -247,11 +248,12 @@ type glyphDataCacheKey struct {
 // Bundling segments and bitmap together means [AppendVectorPath] retains
 // access to the outline even for glyphs whose bitmap is also populated.
 type glyphRenderDataCacheKey struct {
-	gid         font.GID
-	variations  string
-	sideways    bool
-	size        fixed.Int26_6
-	bitmapState faceBitmapState
+	gid             font.GID
+	variations      string
+	sideways        bool
+	size            fixed.Int26_6
+	bitmapState     faceBitmapState
+	sidewaysYOffset fixed.Int26_6
 }
 
 // glyphRenderData holds a glyph's font-metric bounds and captured outline/bitmap state.
@@ -978,6 +980,11 @@ func (g *GoTextFaceSource) buildGlyphs(outputs []shaping.Output, text string, fa
 				sideways:    sideways,
 				size:        out.Size,
 				bitmapState: bm,
+			}
+			if sideways {
+				// Sideways rotation translates the outline by the shaping
+				// offset, which can depend on the surrounding glyphs.
+				renderKey.sidewaysYOffset = gl.YOffset
 			}
 			render := g.renderDataCache.getOrCreate(renderKey, func() (*glyphRenderData, bool) {
 				return g.buildRenderData(gl, out.Size, sideways, variationsSnapshot, variations, bm)

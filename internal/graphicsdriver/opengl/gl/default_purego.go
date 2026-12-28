@@ -66,6 +66,7 @@ type defaultContext struct {
 	gpGetProgramiv            uintptr
 	gpGetShaderInfoLog        uintptr
 	gpGetShaderiv             uintptr
+	gpGetString               func(name uint32) string
 	gpGetUniformLocation      uintptr
 	gpIsProgram               uintptr
 	gpLinkProgram             uintptr
@@ -384,6 +385,13 @@ func (c *defaultContext) GetShaderi(shader uint32, pname uint32) int {
 	return int(c.intBuf)
 }
 
+func (c *defaultContext) GetString(name uint32) string {
+	if c.gpGetString == nil {
+		return ""
+	}
+	return c.gpGetString(name)
+}
+
 func (c *defaultContext) GetUniformLocation(program uint32, name string) int32 {
 	cname := c.cString(name)
 	c.pinner.Pin(cname)
@@ -631,6 +639,10 @@ func (c *defaultContext) LoadFunctions() error {
 	c.gpGetProgramiv = g.get("glGetProgramiv")
 	c.gpGetShaderInfoLog = g.get("glGetShaderInfoLog")
 	c.gpGetShaderiv = g.get("glGetShaderiv")
+	// purego.RegisterFunc copies the C string that glGetString returns into a Go string.
+	if p := g.get("glGetString"); p != 0 {
+		purego.RegisterFunc(&c.gpGetString, p)
+	}
 	c.gpGetUniformLocation = g.get("glGetUniformLocation")
 	c.gpIsProgram = g.get("glIsProgram")
 	c.gpLinkProgram = g.get("glLinkProgram")

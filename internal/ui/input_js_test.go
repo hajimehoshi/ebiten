@@ -180,3 +180,61 @@ func TestPinchAfterReleasingInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestKeyNameCachesLayoutAcrossTicks(t *testing.T) {
+	var calls int
+	name := "a"
+	fail := false
+	get := js.FuncOf(func(this js.Value, args []js.Value) any {
+		calls++
+		if fail {
+			return js.Global().Get("Promise").Call("reject", "temporary failure")
+		}
+		m := js.Global().Get("Map").New()
+		m.Call("set", "KeyA", name)
+		return js.Global().Get("Promise").Call("resolve", m)
+	})
+	defer get.Release()
+	u, cleanup := ui.NewKeyboardLayoutUIForTest(get.Value)
+	defer cleanup()
+	check := func(want string, wantCalls int) {
+		t.Helper()
+		if got := u.KeyName(ui.KeyA); got != want {
+			t.Fatalf("KeyName = %q, want %q", got, want)
+		}
+		if calls != wantCalls {
+			t.Fatalf("getLayoutMap calls = %d, want %d", calls, wantCalls)
+		}
+	}
+	check("a", 1)
+	name = "q"
+	check("a", 1)
+	u.ReadInputStateForTest()
+	check("a", 1)
+	// A frame can refresh an expired map even when no update reads input.
+	u.AgeKeyboardLayoutMapForTest()
+	check("a", 1)
+	u.ExpireKeyboardLayoutMapForTest()
+	check("q", 2)
+	// Transient errors remain limited to one request per tick and can recover.
+	u.AgeKeyboardLayoutMapForTest()
+	u.ExpireKeyboardLayoutMapForTest()
+	fail = true
+	check("", 3)
+	u.ExpireKeyboardLayoutMapForTest()
+	check("", 3)
+	fail = false
+	u.ReadInputStateForTest()
+	check("q", 4)
+	// Draw can also retry an expired request without reading input.
+	u.AgeKeyboardLayoutMapForTest()
+	u.ExpireKeyboardLayoutMapForTest()
+	fail = true
+	check("", 5)
+	u.ExpireKeyboardLayoutMapForTest()
+	check("", 5)
+	fail = false
+	u.AgeKeyboardLayoutMapForTest()
+	u.ExpireKeyboardLayoutMapForTest()
+	check("q", 6)
+}

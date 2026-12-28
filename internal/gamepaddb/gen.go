@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	_ "embed"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -159,14 +160,7 @@ func run() error {
 			return err
 		}
 
-		f, err := os.Create(path)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-
-		w := bufio.NewWriter(f)
-		if err := tmpl.Execute(w, struct {
+		if err := writeGoFile(path, tmpl, struct {
 			License          string
 			DoNotEdit        string
 			BuildConstraints string
@@ -181,12 +175,25 @@ func run() error {
 		}); err != nil {
 			return err
 		}
-		if err := w.Flush(); err != nil {
-			return err
-		}
 	}
 
 	return nil
+}
+
+func writeGoFile(path string, tmpl *template.Template, data any) (err error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, f.Close())
+	}()
+
+	w := bufio.NewWriter(f)
+	if err := tmpl.Execute(w, data); err != nil {
+		return err
+	}
+	return w.Flush()
 }
 
 func splitDBsByPlatform(controllerDB []byte) (map[string]string, error) {

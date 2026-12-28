@@ -443,6 +443,82 @@ func commitState(text string) textinput.TextInputState {
 	return textinput.TextInputState{Text: text, CommitKind: textinput.CommitRegular}
 }
 
+func TestComposerDiscardDropsPendingInput(t *testing.T) {
+	d := textinput.NewComposerDriver("", "")
+	var cleared bool
+	d.Composer.OnCommit = func(c *textinput.Commit) { t.Errorf("Discard delivered commit %q", c.Text()) }
+	d.Composer.OnComposition = func(c *textinput.Composition) { cleared = c.Text() == "" }
+	if !d.Send(commitState("first")) || d.Send(commitState("second")) {
+		t.Fatal("expected one delivered commit and one queued commit")
+	}
+
+	d.Composer.Discard()
+
+	if !cleared || d.SessionOpen() {
+		t.Error("Discard did not clear composition and close the session")
+	}
+	if got, ok := d.NextCommit(); ok {
+		t.Errorf("replacement session received stale commit %q", got)
+	}
+	d.Send(commitState("fresh"))
+	if got, ok := d.NextCommit(); !ok || got != "fresh" {
+		t.Errorf("replacement session delivered %q, %v; want fresh, true", got, ok)
+	}
+}
+
+func TestComposerDiscardAfterError(t *testing.T) {
+	d := textinput.NewComposerDriver("", "")
+	imeErr := errors.New("IME error")
+	if !d.Send(textinput.TextInputState{Error: imeErr}) || d.Send(commitState("stale")) {
+		t.Fatal("expected one delivered error and one queued commit")
+	}
+	if _, err := d.Composer.Update(); !errors.Is(err, imeErr) {
+		t.Fatalf("Update error = %v, want %v", err, imeErr)
+	}
+	d.Composer.Discard()
+	if got, ok := d.NextCommit(); ok {
+		t.Errorf("replacement session received stale commit %q", got)
+	}
+}
+
+func TestComposerDiscardAfterErrorAndSkippedSession(t *testing.T) {
+	d := textinput.NewComposerDriver("", "")
+	imeErr := errors.New("IME error")
+	if !d.Send(textinput.TextInputState{Error: imeErr}) || d.Send(commitState("stale")) {
+		t.Fatal("expected one delivered error and one queued commit")
+	}
+	if _, err := d.Composer.Update(); !errors.Is(err, imeErr) {
+		t.Fatalf("Update error = %v, want %v", err, imeErr)
+	}
+
+	d.Composer.OnNewSession = func() *textinput.SessionOptions { return nil }
+	if handled, err := d.Composer.Update(); handled || err != nil || d.SessionOpen() {
+		t.Fatalf("Update = %v, %v, session open = %v; want false, nil, false", handled, err, d.SessionOpen())
+	}
+	d.Composer.Discard()
+	if got, ok := d.NextCommit(); ok {
+		t.Errorf("replacement session received stale commit %q", got)
+	}
+}
+
+func TestComposerDiscardAfterErrorPreservesNewerSessionInput(t *testing.T) {
+	d := textinput.NewComposerDriver("", "")
+	imeErr := errors.New("IME error")
+	if !d.Send(textinput.TextInputState{Error: imeErr}) || d.Send(commitState("next")) || d.Send(commitState("later")) {
+		t.Fatal("expected one delivered error and two queued commits")
+	}
+	if _, err := d.Composer.Update(); !errors.Is(err, imeErr) {
+		t.Fatalf("Update error = %v, want %v", err, imeErr)
+	}
+	if got, ok := d.NextCommit(); !ok || got != "next" {
+		t.Fatalf("next session commit = %q, %v; want next, true", got, ok)
+	}
+	d.Composer.Discard()
+	if got, ok := d.NextCommit(); !ok || got != "later" {
+		t.Errorf("next session commit = %q, %v; want later, true", got, ok)
+	}
+}
+
 func TestQueuedCommitAfterErrorReachesNextSession(t *testing.T) {
 	var ev textinput.TextInputEvents
 	ev.SetTick(func() int64 { return 1 })

@@ -54,6 +54,7 @@ type (
 	XIMText                = _XIMText
 	XIMPreeditDrawCB       = _XIMPreeditDrawCallbackStruct
 	XIMPreeditCaretCB      = _XIMPreeditCaretCallbackStruct
+	XPoint                 = _XPoint
 	XRectangle             = _XRectangle
 	XkbDescRec             = _XkbDescRec
 	XkbNamesRec            = _XkbNamesRec

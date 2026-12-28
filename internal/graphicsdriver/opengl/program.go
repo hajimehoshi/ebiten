@@ -19,6 +19,7 @@ package opengl
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"unsafe"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/graphics"
@@ -269,6 +270,13 @@ func (s *openGLState) setVertices(context *context, vertices []float32, indices 
 	}
 	context.ctx.BindVertexArray(s.vertexArray)
 
+	// Unless a buffer is created at this upload, orphan it with storage sized to this upload.
+	// Otherwise a driver might copy or synchronize the whole buffer, which has the size of the largest upload so far,
+	// on every BufferSubData (#4111). Sizing it to this upload keeps BufferData cheap:
+	// Mesa pays for the whole size on every BufferData, and flushes with few vertices are common.
+	// On browsers, BufferData fills the new storage with zeros, which costs more than it saves.
+	orphan := runtime.GOOS != "js"
+
 	if size := len(vertices) * int(unsafe.Sizeof(vertices[0])); s.arrayBufferSizeInBytes < size {
 		if s.arrayBuffer != 0 {
 			context.ctx.DeleteBuffer(uint32(s.arrayBuffer))
@@ -281,6 +289,10 @@ func (s *openGLState) setVertices(context *context, vertices []float32, indices 
 
 		// Reenable the array buffer layout explicitly after resetting the array buffer.
 		theArrayBufferLayout.enable(context)
+	} else if orphan {
+		newSize := pow2(size)
+		context.ctx.BufferInit(gl.ARRAY_BUFFER, newSize, gl.DYNAMIC_DRAW)
+		s.arrayBufferSizeInBytes = newSize
 	}
 
 	if size := len(indices) * int(unsafe.Sizeof(indices[0])); s.elementArrayBufferSizeInBytes < size {
@@ -291,6 +303,10 @@ func (s *openGLState) setVertices(context *context, vertices []float32, indices 
 		newSize := pow2(size)
 		// newElementArrayBuffer calls BindBuffer.
 		s.elementArrayBuffer = context.newElementArrayBuffer(newSize)
+		s.elementArrayBufferSizeInBytes = newSize
+	} else if orphan {
+		newSize := pow2(size)
+		context.ctx.BufferInit(gl.ELEMENT_ARRAY_BUFFER, newSize, gl.DYNAMIC_DRAW)
 		s.elementArrayBufferSizeInBytes = newSize
 	}
 

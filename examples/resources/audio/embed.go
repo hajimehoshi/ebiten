@@ -25,6 +25,9 @@ var (
 	//go:embed jab8.wav
 	Jab8_wav []byte
 
+	//go:embed jab24.wav
+	Jab24_wav []byte
+
 	//go:embed jump.ogg
 	Jump_ogg []byte
 

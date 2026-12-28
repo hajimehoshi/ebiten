@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
@@ -111,6 +112,9 @@ type context struct {
 	initOnce                        sync.Once
 	hasKHRParallelShaderCompile     bool
 	hasKHRParallelShaderCompileOnce sync.Once
+
+	// isPowerVR reports whether the GPU is a PowerVR GPU. This is used for a workaround (#4130).
+	isPowerVR bool
 }
 
 func (c *context) bindTexture(t textureNative) {
@@ -174,6 +178,10 @@ func (c *context) reset() error {
 		if contextErr := c.ctx.LoadFunctions(); contextErr != nil {
 			err = contextErr
 			return
+		}
+		// Skip WebGL, where the renderer string is masked.
+		if runtime.GOOS != "js" {
+			c.isPowerVR = strings.Contains(c.ctx.GetString(gl.RENDERER), "PowerVR")
 		}
 	})
 	if err != nil {

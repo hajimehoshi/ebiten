@@ -386,6 +386,15 @@ func (d *DebugContext) GetShaderi(arg0 uint32, arg1 uint32) int {
 	return out0
 }
 
+func (d *DebugContext) GetString(arg0 uint32) string {
+	out0 := d.Context.GetString(arg0)
+	fmt.Fprintln(os.Stderr, "GetString")
+	if e := d.Context.GetError(); e != NO_ERROR {
+		panic(fmt.Sprintf("gl: GetError() returned %d at GetString", e))
+	}
+	return out0
+}
+
 func (d *DebugContext) GetUniformLocation(arg0 uint32, arg1 string) int32 {
 	out0 := d.Context.GetUniformLocation(arg0, arg1)
 	fmt.Fprintln(os.Stderr, "GetUniformLocation")

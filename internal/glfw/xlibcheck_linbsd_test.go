@@ -83,6 +83,7 @@ func TestXlibStructSizes(t *testing.T) {
 		{"XIMText", unsafe.Sizeof(_XIMText{}), sizeofXIMText},
 		{"XIMPreeditDrawCallbackStruct", unsafe.Sizeof(_XIMPreeditDrawCallbackStruct{}), sizeofXIMPreeditDrawCB},
 		{"XIMPreeditCaretCallbackStruct", unsafe.Sizeof(_XIMPreeditCaretCallbackStruct{}), sizeofXIMPreeditCaretCB},
+		{"XPoint", unsafe.Sizeof(_XPoint{}), sizeofXPoint},
 		{"XRectangle", unsafe.Sizeof(_XRectangle{}), sizeofXRectangle},
 		{"XkbDescRec", unsafe.Sizeof(_XkbDescRec{}), sizeofXkbDescRec},
 		{"XkbNamesRec", unsafe.Sizeof(_XkbNamesRec{}), sizeofXkbNamesRec},

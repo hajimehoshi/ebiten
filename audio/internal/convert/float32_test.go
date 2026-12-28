@@ -142,6 +142,65 @@ func TestFloat32SeekInvalidWhence(t *testing.T) {
 	}
 }
 
+func TestStereoSeekInvalidWhence(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		newReader func(io.ReadSeeker) io.ReadSeeker
+	}{
+		{
+			name: "F32Stereo",
+			newReader: func(r io.ReadSeeker) io.ReadSeeker {
+				return convert.NewStereoF32(r, false)
+			},
+		},
+		{
+			name: "F32Mono",
+			newReader: func(r io.ReadSeeker) io.ReadSeeker {
+				return convert.NewStereoF32(r, true)
+			},
+		},
+		{
+			name: "I16Stereo",
+			newReader: func(r io.ReadSeeker) io.ReadSeeker {
+				return convert.NewStereoI16ReadSeeker(r, false, convert.FormatS16)
+			},
+		},
+		{
+			name: "I16MonoU8",
+			newReader: func(r io.ReadSeeker) io.ReadSeeker {
+				return convert.NewStereoI16ReadSeeker(r, true, convert.FormatU8)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, whence := range []int{-1, 3} {
+				data := make([]byte, 48)
+				for i := range data {
+					data[i] = byte(i + 1)
+				}
+				want := readAligned(t, tc.newReader(bytes.NewReader(data)))
+				src := &seekCountingReader{
+					r: &permissiveSeeker{r: bytes.NewReader(data)},
+				}
+				r := tc.newReader(src)
+				if _, err := r.Read(make([]byte, 1)); !errors.Is(err, io.ErrShortBuffer) {
+					t.Fatal(err)
+				}
+				before := src.seekCalls
+				if _, err := r.Seek(8, whence); err == nil {
+					t.Errorf("Seek(8, %d) must return an error", whence)
+				}
+				if src.seekCalls != before {
+					t.Errorf("Seek(8, %d) reached the source", whence)
+				}
+				if got := readAligned(t, r); !bytes.Equal(got, want) {
+					t.Errorf("Seek(8, %d) changed the buffered stream", whence)
+				}
+			}
+		})
+	}
+}
+
 // dribbleReader is an io.ReadSeeker that returns at most maxN bytes for each Read.
 type dribbleReader struct {
 	r    *bytes.Reader
@@ -295,10 +354,11 @@ func TestFloat32SeekCurrentAfterPartialSampleRead(t *testing.T) {
 	}
 }
 
-// seekCountingReader is an io.ReadSeeker that counts the seeks other than a query for the current position.
+// seekCountingReader counts both all Seek calls and the subset that are not position queries.
 type seekCountingReader struct {
-	r     io.ReadSeeker
-	seeks int
+	r         io.ReadSeeker
+	seekCalls int
+	seeks     int
 }
 
 func (s *seekCountingReader) Read(buf []byte) (int, error) {
@@ -306,6 +366,7 @@ func (s *seekCountingReader) Read(buf []byte) (int, error) {
 }
 
 func (s *seekCountingReader) Seek(offset int64, whence int) (int64, error) {
+	s.seekCalls++
 	if offset != 0 || whence != io.SeekCurrent {
 		s.seeks++
 	}
