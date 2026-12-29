@@ -70,7 +70,3 @@ func SetRenderThreadForTesting(t thread.Thread) func() {
 }
 
 var EnqueueDrawTrianglesForTesting = (*commandQueueManager).enqueueDrawTrianglesCommand
-
-func (c *commandQueueManager) PendingUniformsForTesting() int {
-	return len(c.current.uint32sBuffer.buf)
-}
