@@ -83,5 +83,9 @@ func (c *commandQueueManager) RetainedGeometryForTesting() (vertices, indices in
 		vertices += cap(q.vertices)
 		indices += cap(q.indices)
 	}
+	for _, b := range c.pool.spare {
+		vertices += cap(b.vertices)
+		indices += cap(b.indices)
+	}
 	return vertices, indices
 }

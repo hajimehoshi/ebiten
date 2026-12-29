@@ -522,20 +522,55 @@ var _ [0]struct{} = [graphics.PreservedUniformDwordCount - 46]struct{}{}
 
 type commandQueuePool struct {
 	cache []*commandQueue
+	// spare holds the geometry buffers of queues that are still waiting for
+	// their frame to complete.
+	spare []geometryBuffers
 	m     sync.Mutex
+}
+
+type geometryBuffers struct {
+	vertices []float32
+	indices  []uint32
+}
+
+// putGeometry takes the geometry buffers from a queue whose draws have been
+// submitted, for another queue to use.
+func (c *commandQueuePool) putGeometry(q *commandQueue) {
+	if cap(q.vertices) == 0 && cap(q.indices) == 0 {
+		return
+	}
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.spare = append(c.spare, geometryBuffers{q.vertices[:0], q.indices[:0]})
+	q.vertices, q.indices = nil, nil
+}
+
+// giveGeometry gives q spare geometry buffers if it has none.
+// The caller must hold c.m.
+func (c *commandQueuePool) giveGeometry(q *commandQueue) {
+	n := len(c.spare)
+	if n == 0 || cap(q.vertices) != 0 || cap(q.indices) != 0 {
+		return
+	}
+	q.vertices, q.indices = c.spare[n-1].vertices, c.spare[n-1].indices
+	c.spare[n-1] = geometryBuffers{}
+	c.spare = c.spare[:n-1]
 }
 
 func (c *commandQueuePool) get() *commandQueue {
 	c.m.Lock()
 	defer c.m.Unlock()
 
+	var q *commandQueue
 	if len(c.cache) == 0 {
-		return &commandQueue{}
+		q = &commandQueue{}
+	} else {
+		q = c.cache[len(c.cache)-1]
+		c.cache[len(c.cache)-1] = nil
+		c.cache = c.cache[:len(c.cache)-1]
 	}
-
-	q := c.cache[len(c.cache)-1]
-	c.cache[len(c.cache)-1] = nil
-	c.cache = c.cache[:len(c.cache)-1]
+	c.giveGeometry(q)
 	return q
 }
 
@@ -622,6 +657,9 @@ func (c *commandQueueManager) enqueueCommand(command command) {
 // finishCommandQueueFlush must be called on the render thread.
 func (c *commandQueueManager) finishCommandQueueFlush(queue *commandQueue, mode graphicsdriver.FlushMode) {
 	if mode == graphicsdriver.FlushModeIntermediate {
+		// The queue keeps its uniforms until the frame completes, but the driver
+		// has copied the vertices and indices, so their storage can be reused.
+		c.pool.putGeometry(queue)
 		c.queuesInUse = append(c.queuesInUse, queue)
 		return
 	}
