@@ -165,6 +165,9 @@ func (q *commandQueue) EnqueueDrawTrianglesCommand(dst *Image, srcs [graphics.Sh
 	if !split && 0 < len(q.commands) {
 		if last, ok := q.commands[len(q.commands)-1].(*drawTrianglesCommand); ok {
 			if last.CanMergeWithDrawTrianglesCommand(dst, srcs, blend, shader, uniforms) {
+				// The preceding command already holds identical uniforms. Give back
+				// the block just allocated, which is at the end of the buffer.
+				q.uint32sBuffer.buf = q.uint32sBuffer.buf[:len(q.uint32sBuffer.buf)-len(uniforms)]
 				last.vertexFloatCount += len(vertices)
 				if last.dstRegions[len(last.dstRegions)-1].Region == dstRegion {
 					last.dstRegions[len(last.dstRegions)-1].IndexCount += len(indices)
