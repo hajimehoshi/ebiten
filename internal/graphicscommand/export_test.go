@@ -70,3 +70,19 @@ func SetRenderThreadForTesting(t thread.Thread) func() {
 }
 
 var EnqueueDrawTrianglesForTesting = (*commandQueueManager).enqueueDrawTrianglesCommand
+
+// RetainedGeometryForTesting returns how many vertex and index words the
+// manager's queues hold on to.
+func (c *commandQueueManager) RetainedGeometryForTesting() (vertices, indices int) {
+	queues := append([]*commandQueue{c.current}, c.queuesInUse...)
+	queues = append(queues, c.pool.cache...)
+	for _, q := range queues {
+		if q == nil {
+			continue
+		}
+		vertices += cap(q.vertices)
+		indices += cap(q.indices)
+	}
+
+	return vertices, indices
+}
