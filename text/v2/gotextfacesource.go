@@ -89,6 +89,20 @@ func (v *goTextOutputCacheValue) ensureAdvances(text string) []fixed.Int26_6 {
 	return v.advances
 }
 
+// advanceAt returns the advance from the start of text to index.
+// An index at or past the end of text is the width of the whole line, which is
+// the sum of the run advances and needs no per-byte table.
+func (v *goTextOutputCacheValue) advanceAt(text string, index int) fixed.Int26_6 {
+	if index < len(text) {
+		return v.ensureAdvances(text)[max(index, 0)]
+	}
+	var width fixed.Int26_6
+	for i := range v.outputs {
+		width += v.outputs[i].Advance
+	}
+	return width
+}
+
 // ensureGlyphs returns per-glyph data, building it on first access.
 func (v *goTextOutputCacheValue) ensureGlyphs(g *GoTextFaceSource, text string, face *GoTextFace) []goTextGlyph {
 	v.glyphsOnce.Do(func() {
@@ -667,12 +681,7 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 		// break trimmed the first line shorter than the input.
 		ch := chunks[0]
 		chunkText := text[ch.Start:ch.End]
-		a := g.outputCacheValue(chunkText, face).ensureAdvances(chunkText)
-		local := indexInBytes - ch.Start
-		if local >= len(a) {
-			return a[len(a)-1]
-		}
-		return a[local]
+		return g.outputCacheValue(chunkText, face).advanceAt(chunkText, indexInBytes-ch.Start)
 	}
 
 	// Stack arrays rather than reusable struct fields: this path
@@ -693,15 +702,11 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 	for _, li := range order {
 		ch := chunks[li]
 		chunkText := text[ch.Start:ch.End]
-		chunkAdv := g.outputCacheValue(chunkText, face).ensureAdvances(chunkText)
+		v := g.outputCacheValue(chunkText, face)
 		if li == targetLogical {
-			local := max(indexInBytes-ch.Start, 0)
-			if local >= len(chunkAdv) {
-				local = len(chunkAdv) - 1
-			}
-			return x + chunkAdv[local]
+			return x + v.advanceAt(chunkText, indexInBytes-ch.Start)
 		}
-		x += chunkAdv[len(chunkAdv)-1]
+		x += v.advanceAt(chunkText, len(chunkText))
 	}
 	// indexInBytes is past every chunk: return the total visual width.
 	return x
