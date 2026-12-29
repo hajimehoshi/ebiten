@@ -24,17 +24,26 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
 )
 
+// The tick does not advance in a benchmark, so the caches keep every line, and
+// a new face source is used for each batch of this many.
+const glyphBenchmarkBatch = 1000
+
 func BenchmarkGlyphsNewLine(b *testing.B) {
-	source, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
-	if err != nil {
-		b.Fatal(err)
-	}
-	face := &text.GoTextFace{Source: source, Size: 17}
+	var face *text.GoTextFace
 	var glyphs []text.LazyGlyph
-	var i int
+	var line int
 	b.ReportAllocs()
 	for b.Loop() {
-		i++
-		glyphs = text.AppendLazyGlyphs(glyphs[:0], strconv.Itoa(i)+" balance overdue since March", face, nil)
+		if line%glyphBenchmarkBatch == 0 {
+			b.StopTimer()
+			source, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+			if err != nil {
+				b.Fatal(err)
+			}
+			face = &text.GoTextFace{Source: source, Size: 17}
+			b.StartTimer()
+		}
+		line++
+		glyphs = text.AppendLazyGlyphs(glyphs[:0], strconv.Itoa(line)+" balance overdue since March", face, nil)
 	}
 }
