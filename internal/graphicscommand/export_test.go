@@ -70,3 +70,7 @@ func SetRenderThreadForTesting(t thread.Thread) func() {
 }
 
 var EnqueueDrawTrianglesForTesting = (*commandQueueManager).enqueueDrawTrianglesCommand
+
+func (q *commandQueue) UniformCapacityForTesting() int {
+	return cap(q.uint32sBuffer.buf)
+}
