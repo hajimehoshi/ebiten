@@ -17,6 +17,7 @@ package graphicscommand_test
 import (
 	"testing"
 
+	"github.com/hajimehoshi/ebiten/v2/internal/graphics"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicscommand"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
 	"github.com/hajimehoshi/ebiten/v2/internal/thread"
@@ -48,9 +49,40 @@ func TestIntermediateFlushesShareGeometryStorage(t *testing.T) {
 	for range 4 {
 		frameWithReadbacks(t, &manager, &driver, draw)
 	}
-	_, indices := manager.RetainedGeometryForTesting()
+	vertices, indices := manager.RetainedGeometryForTesting()
+	if limit := 4 * vertexCount * graphics.VertexFloatCount; vertices > limit {
+		t.Errorf("retained vertex words = %d, want at most %d", vertices, limit)
+	}
 	if limit := 4 * vertexCount; indices > limit {
 		t.Errorf("retained index words = %d, want at most %d", indices, limit)
+	}
+}
+
+// A small draw leaves the next queue holding a small buffer. The large one
+// returned by the previous flush must still be found, rather than a second
+// being allocated.
+func TestMixedDrawSizesShareVertexStorage(t *testing.T) {
+	var manager graphicscommand.CommandQueueManagerForTesting
+	var driver drawDriver
+	const vertexCount = 30000
+	large := newDrawer(t, &manager, vertexCount)
+	small := newDrawer(t, &manager, 3)
+	defer graphicscommand.SetRenderThreadForTesting(thread.NewNoopThread())()
+	flush := func(draw func(), mode graphicsdriver.FlushMode) {
+		draw()
+		if err := manager.FlushForTesting(&driver, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 4 {
+		flush(small, graphicsdriver.FlushModeIntermediate)
+		flush(large, graphicsdriver.FlushModeIntermediate)
+		flush(small, graphicsdriver.FlushModePresent)
+	}
+	vertices, indices := manager.RetainedGeometryForTesting()
+	t.Logf("retained words: %d vertex, %d index", vertices, indices)
+	if limit := 3 * vertexCount * graphics.VertexFloatCount / 2; vertices > limit {
+		t.Errorf("retained vertex words = %d, want at most %d", vertices, limit)
 	}
 }
 

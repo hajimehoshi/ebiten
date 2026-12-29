@@ -588,19 +588,23 @@ func (c *commandQueuePool) reuseVertexBuffer(vertices []float32, additional int)
 	}
 	c.m.Lock()
 	defer c.m.Unlock()
-	var candidate *commandQueue
-	for _, q := range c.cache {
-		if cap(q.vertices) < required {
-			continue
-		}
-		if candidate == nil || cap(q.vertices) < cap(candidate.vertices) {
-			candidate = q
+	// The smallest buffer that fits may belong to a pooled queue or be spare.
+	var candidate *[]float32
+	consider := func(buf *[]float32) {
+		if cap(*buf) >= required && (candidate == nil || cap(*buf) < cap(*candidate)) {
+			candidate = buf
 		}
 	}
+	for _, q := range c.cache {
+		consider(&q.vertices)
+	}
+	for i := range c.spare {
+		consider(&c.spare[i].vertices)
+	}
 	if candidate != nil {
-		buffer := candidate.vertices[:len(vertices)]
+		buffer := (*candidate)[:len(vertices)]
 		copy(buffer, vertices)
-		candidate.vertices = vertices[:0]
+		*candidate = vertices[:0]
 		return buffer
 	}
 	return vertices
