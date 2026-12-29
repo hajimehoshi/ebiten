@@ -55,11 +55,10 @@ func TestAdvanceMatchesGlyphAdvances(t *testing.T) {
 	}
 }
 
-// benchmarkLine numbers the lines, so that no line is ever measured twice.
-var benchmarkLine int
+// benchmarkBatch is how many new lines are measured with one face source. The
+// tick does not advance in a benchmark, so the caches keep every line.
+const benchmarkBatch = 1000
 
-// Run with a fixed -benchtime such as 20000x: the tick does not advance in a
-// benchmark, so the shaping cache keeps every line.
 func BenchmarkAdvanceNewLine(b *testing.B) {
 	for _, bench := range []struct {
 		name   string
@@ -69,15 +68,40 @@ func BenchmarkAdvanceNewLine(b *testing.B) {
 		{"long", strings.Repeat(" balance overdue", 16)},
 	} {
 		b.Run(bench.name, func(b *testing.B) {
-			source, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
-			if err != nil {
-				b.Fatal(err)
-			}
-			face := &text.GoTextFace{Source: source, Size: 17}
+			var face *text.GoTextFace
+			var line int
 			b.ReportAllocs()
 			for b.Loop() {
-				benchmarkLine++
-				text.Advance(strconv.Itoa(benchmarkLine)+bench.suffix, face)
+				if line%benchmarkBatch == 0 {
+					b.StopTimer()
+					source, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+					if err != nil {
+						b.Fatal(err)
+					}
+					face = &text.GoTextFace{Source: source, Size: 17}
+					b.StartTimer()
+				}
+				line++
+				text.Advance(strconv.Itoa(line)+bench.suffix, face)
+			}
+		})
+	}
+}
+
+// A line of alternating scripts is shaped into many runs. Measuring it again
+// must not take longer the more runs it has.
+func BenchmarkAdvanceCachedMixedLine(b *testing.B) {
+	source, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+	if err != nil {
+		b.Fatal(err)
+	}
+	face := &text.GoTextFace{Source: source, Size: 17}
+	for _, repeat := range []int{64, 512} {
+		line := strings.Repeat("a\u65e5", repeat)
+		b.Run(strconv.Itoa(repeat), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				text.AdvanceAt(line, len(line), face)
 			}
 		})
 	}

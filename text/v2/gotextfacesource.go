@@ -67,6 +67,9 @@ type goTextGlyph struct {
 type goTextOutputCacheValue struct {
 	outputs []shaping.Output
 
+	// width is the sum of the advances of outputs.
+	width fixed.Int26_6
+
 	// advances is lazily built by ensureAdvances from outputs. The text
 	// used to derive advances is implied by the cache key, so it is passed
 	// in to ensureAdvances rather than retained on the value.
@@ -90,17 +93,13 @@ func (v *goTextOutputCacheValue) ensureAdvances(text string) []fixed.Int26_6 {
 }
 
 // advanceAt returns the advance from the start of text to index.
-// An index at or past the end of text is the width of the whole line, which is
-// the sum of the run advances and needs no per-byte table.
+// An index at or past the end of text is the width of the whole line, which
+// needs no per-byte table.
 func (v *goTextOutputCacheValue) advanceAt(text string, index int) fixed.Int26_6 {
 	if index < len(text) {
 		return v.ensureAdvances(text)[max(index, 0)]
 	}
-	var width fixed.Int26_6
-	for i := range v.outputs {
-		width += v.outputs[i].Advance
-	}
-	return width
+	return v.width
 }
 
 // ensureGlyphs returns per-glyph data, building it on first access.
@@ -760,8 +759,14 @@ func (g *GoTextFaceSource) outputCacheValue(text string, face *GoTextFace) *goTe
 	return g.outputCache.getOrCreate(key, func() (*goTextOutputCacheValue, bool) {
 		g.shapeMu.Lock()
 		defer g.shapeMu.Unlock()
+		outputs := g.buildOutputs(text, face)
+		var width fixed.Int26_6
+		for i := range outputs {
+			width += outputs[i].Advance
+		}
 		return &goTextOutputCacheValue{
-			outputs: g.buildOutputs(text, face),
+			outputs: outputs,
+			width:   width,
 		}, true
 	})
 }
