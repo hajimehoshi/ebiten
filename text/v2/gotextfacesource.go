@@ -952,7 +952,8 @@ func appendChunksVisualOrder(dstOrder []int, levelsBuf []bidi.Level, chunks []ch
 func (g *GoTextFaceSource) buildGlyphs(outputs []shaping.Output, text string, face *GoTextFace) []goTextGlyph {
 	bm := g.applyFaceState(face)
 
-	var indices []int
+	var short [64]int
+	indices := short[:0]
 	for i := range text {
 		indices = append(indices, i)
 	}
@@ -960,17 +961,26 @@ func (g *GoTextFaceSource) buildGlyphs(outputs []shaping.Output, text string, fa
 
 	variations := face.variations.key
 
-	// Snapshot the variations slice once; every glyphRenderData built
-	// in this call shares the same underlying copy. The user-facing
-	// face.variations may be changed by a later SetVariation, so each
-	// buildGlyphs call needs its own copy, but all glyphs within one
-	// call can safely point at the same snapshot.
-	variationsSnapshot := slices.Clone(face.variations.values())
+	// The face's variations may be changed by a later SetVariation, so render
+	// data keeps a copy. It is made on the first cache miss and shared by the
+	// glyphs of this call.
+	var variationsSnapshot []font.Variation
 
-	var gs []goTextGlyph
-	for _, out := range outputs {
+	var count int
+	for i := range outputs {
+		count += len(outputs[i].Glyphs)
+	}
+	if count == 0 {
+		return nil
+	}
+	gs := make([]goTextGlyph, 0, count)
+	for i := range outputs {
+		out := &outputs[i]
 		sideways := out.Direction.IsSideways()
-		for _, gl := range out.Glyphs {
+		for j := range out.Glyphs {
+			// The outputs are immutable and cached along with the result, so
+			// the glyphs can be referred to rather than copied.
+			gl := &out.Glyphs[j]
 			if g.renderDataCache == nil {
 				g.renderDataCache = newCache[glyphRenderDataCacheKey, *glyphRenderData](512)
 			}
@@ -987,11 +997,14 @@ func (g *GoTextFaceSource) buildGlyphs(outputs []shaping.Output, text string, fa
 				renderKey.sidewaysYOffset = gl.YOffset
 			}
 			render := g.renderDataCache.getOrCreate(renderKey, func() (*glyphRenderData, bool) {
-				return g.buildRenderData(gl, out.Size, sideways, variationsSnapshot, variations, bm)
+				if variationsSnapshot == nil {
+					variationsSnapshot = slices.Clone(face.variations.values())
+				}
+				return g.buildRenderData(*gl, out.Size, sideways, variationsSnapshot, variations, bm)
 			})
 
 			gs = append(gs, goTextGlyph{
-				shapingGlyph: &gl,
+				shapingGlyph: gl,
 				startIndex:   indices[gl.TextIndex()],
 				endIndex:     indices[gl.TextIndex()+gl.RunesCount()],
 				render:       render,
