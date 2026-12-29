@@ -41,3 +41,28 @@ func TestUniformStorageIsReleasedAfterABurst(t *testing.T) {
 		t.Errorf("uniform capacity = %d, want less than %d", after, before/8)
 	}
 }
+
+// A frame that makes the buffer grow is a busy one, even though only the words
+// allocated since the growth are in the new storage.
+func TestUniformStorageIsKeptWhenItGrows(t *testing.T) {
+	var q graphicscommand.CommandQueueForTesting
+	var driver frameDriver
+	frame := func(allocations, words int) {
+		for range allocations {
+			q.AllocUniformsForTesting(words)
+		}
+		if err := q.FlushForTesting(&driver, graphicsdriver.FlushModePresent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frame(1, 1<<15)
+	for range 15 {
+		frame(1, 46)
+	}
+	// 713 blocks of 46 words overflow 32,768 words, leaving one block in the
+	// new storage.
+	frame(713, 46)
+	if got, want := q.UniformCapacityForTesting(), 1<<16; got != want {
+		t.Errorf("uniform capacity after growing = %d, want %d", got, want)
+	}
+}
