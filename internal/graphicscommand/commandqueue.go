@@ -677,7 +677,8 @@ func (c *commandQueueManager) flush(graphicsDriver graphicsdriver.Graphics, mode
 
 // uint32sBuffer is a reusable buffer to allocate []uint32.
 type uint32sBuffer struct {
-	buf []uint32
+	buf         []uint32
+	lightResets int
 }
 
 func roundUpPower2(x int) int {
@@ -698,6 +699,17 @@ func (b *uint32sBuffer) alloc(n int) []uint32 {
 	return s
 }
 
+// reset empties the buffer. A buffer of 128 KiB or more that has been less than
+// an eighth full for 16 resets in a row is released.
 func (b *uint32sBuffer) reset() {
+	if cap(b.buf) >= (128<<10)/4 && len(b.buf) < cap(b.buf)/8 {
+		b.lightResets++
+		if b.lightResets >= 16 {
+			*b = uint32sBuffer{}
+			return
+		}
+	} else {
+		b.lightResets = 0
+	}
 	b.buf = b.buf[:0]
 }
