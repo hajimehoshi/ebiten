@@ -37,14 +37,49 @@ func TestGeometryStorageIsReleasedAfterABurst(t *testing.T) {
 		}
 	}
 	frame(heavy, 20)
-	before, _ := manager.RetainedGeometryForTesting()
+	vertices, indices := manager.RetainedGeometryForTesting()
 	for range 120 {
 		frame(light, 1)
 	}
-	after, _ := manager.RetainedGeometryForTesting()
-	t.Logf("retained vertex words: %d after the burst, %d after 120 light frames", before, after)
-	if after > before/16 {
-		t.Errorf("retained vertex words = %d, want at most %d", after, before/16)
+	afterVertices, afterIndices := manager.RetainedGeometryForTesting()
+	t.Logf("retained vertex words: %d after the burst, %d after 120 light frames", vertices, afterVertices)
+	t.Logf("retained index words: %d after the burst, %d after 120 light frames", indices, afterIndices)
+	if afterVertices > vertices/16 {
+		t.Errorf("retained vertex words = %d, want at most %d", afterVertices, vertices/16)
+	}
+	if afterIndices > indices/16 {
+		t.Errorf("retained index words = %d, want at most %d", afterIndices, indices/16)
+	}
+}
+
+// Storage that is used every few frames must be kept, however it moves between
+// the queues. Starting with a heavy frame makes the vertex buffer move back and
+// forth between two of them.
+func TestGeometryStorageUsedPeriodicallyIsKept(t *testing.T) {
+	graphicscommand.SetVsyncEnabled(true)
+	var manager graphicscommand.CommandQueueManagerForTesting
+	var driver drawDriver
+	heavy := newDrawer(t, &manager, 60000)
+	light := newDrawer(t, &manager, 3)
+	var want int
+	for i := 1; i <= 256; i++ {
+		if i%8 == 1 {
+			for range 4 {
+				heavy()
+			}
+		} else {
+			light()
+		}
+		if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModePresent); err != nil {
+			t.Fatal(err)
+		}
+		vertices, _ := manager.RetainedGeometryForTesting()
+		if i == 1 {
+			want = vertices
+		}
+		if vertices < want {
+			t.Fatalf("frame %d: retained vertex words = %d, want at least %d", i, vertices, want)
+		}
 	}
 }
 
@@ -59,7 +94,7 @@ func BenchmarkPeriodicHeavyFrame(b *testing.B) {
 	var i int
 	for b.Loop() {
 		i++
-		if i%8 == 0 {
+		if i%8 == 1 {
 			for range 4 {
 				heavy()
 			}

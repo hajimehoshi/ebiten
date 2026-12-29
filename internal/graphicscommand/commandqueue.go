@@ -112,9 +112,11 @@ type commandQueue struct {
 
 	tmpNumVertexFloats int
 
-	// lightFrames counts the flushes in a row that used little of the vertex
-	// and index storage.
-	lightFrames int
+	// lightVertexFlushes and lightIndexFlushes count the flushes in a row that
+	// used little of the vertex and index storage. lightVertexFlushes belongs
+	// to the vertex buffer and moves with it between queues.
+	lightVertexFlushes int
+	lightIndexFlushes  int
 
 	uint32sBuffer uint32sBuffer
 	finalizers    []func()
@@ -126,31 +128,28 @@ func (q *commandQueue) addFinalizer(f func()) {
 	q.finalizers = append(q.finalizers, f)
 }
 
-// lightFrameLimit is how many flushes in a row must use little of the geometry
-// storage before it is released.
-const lightFrameLimit = 16
+// lightFlushLimit is how many flushes in a row must use little of a geometry
+// buffer before it is released.
+const lightFlushLimit = 16
 
-// resetGeometry empties the vertex and index buffers. Storage of more than
-// 256 KiB is released after lightFrameLimit flushes in a row that each used less
-// than an eighth of it.
+// trimBuffer empties buf for the next use. A buffer of more than 256 KiB is
+// released after lightFlushLimit flushes in a row that each used less than an
+// eighth of it.
 //
 // A single light flush does not release anything, so content whose size varies
 // from frame to frame keeps its storage.
-func (q *commandQueue) resetGeometry() {
+func trimBuffer[T float32 | uint32](buf []T, lightFlushes *int) []T {
 	const minReleasableWords = (256 << 10) / 4
-	capacity := cap(q.vertices) + cap(q.indices)
-	if capacity > minReleasableWords && len(q.vertices)+len(q.indices) < capacity/8 {
-		q.lightFrames++
+	if cap(buf) > minReleasableWords && len(buf) < cap(buf)/8 {
+		*lightFlushes++
 	} else {
-		q.lightFrames = 0
+		*lightFlushes = 0
 	}
-	if q.lightFrames >= lightFrameLimit {
-		q.lightFrames = 0
-		q.vertices, q.indices = nil, nil
-		return
+	if *lightFlushes >= lightFlushLimit {
+		*lightFlushes = 0
+		return nil
 	}
-	q.vertices = q.vertices[:0]
-	q.indices = q.indices[:0]
+	return buf[:0]
 }
 
 func (q *commandQueue) appendIndices(indices []uint32, offset uint32) {
@@ -353,7 +352,8 @@ func (q *commandQueue) flush(graphicsDriver graphicsdriver.Graphics, mode graphi
 			q.commands[i] = nil
 		}
 		q.commands = q.commands[:0]
-		q.resetGeometry()
+		q.vertices = trimBuffer(q.vertices, &q.lightVertexFlushes)
+		q.indices = trimBuffer(q.indices, &q.lightIndexFlushes)
 		q.tmpNumVertexFloats = 0
 
 		if mode != graphicsdriver.FlushModeIntermediate {
@@ -576,10 +576,11 @@ func (c *commandQueuePool) put(queue *commandQueue) {
 	c.cache = append(c.cache, queue)
 }
 
-func (c *commandQueuePool) reuseVertexBuffer(vertices []float32, additional int) []float32 {
+func (c *commandQueuePool) reuseVertexBuffer(current *commandQueue, additional int) {
+	vertices := current.vertices
 	required := len(vertices) + additional
 	if required <= cap(vertices) {
-		return vertices
+		return
 	}
 	c.m.Lock()
 	defer c.m.Unlock()
@@ -596,9 +597,9 @@ func (c *commandQueuePool) reuseVertexBuffer(vertices []float32, additional int)
 		buffer := candidate.vertices[:len(vertices)]
 		copy(buffer, vertices)
 		candidate.vertices = vertices[:0]
-		return buffer
+		current.vertices = buffer
+		current.lightVertexFlushes, candidate.lightVertexFlushes = candidate.lightVertexFlushes, current.lightVertexFlushes
 	}
-	return vertices
 }
 
 type commandQueueManager struct {
@@ -671,7 +672,7 @@ func (c *commandQueueManager) enqueueDrawTrianglesCommand(dst *Image, srcs [grap
 	if c.current == nil {
 		c.current = c.pool.get()
 	}
-	c.current.vertices = c.pool.reuseVertexBuffer(c.current.vertices, len(vertices))
+	c.pool.reuseVertexBuffer(c.current, len(vertices))
 	c.current.EnqueueDrawTrianglesCommand(dst, srcs, vertices, indices, blend, dstRegion, srcRegions, shader, uniforms)
 }
 
