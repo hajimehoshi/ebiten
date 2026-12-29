@@ -112,6 +112,10 @@ type commandQueue struct {
 
 	tmpNumVertexFloats int
 
+	// lightFrames counts the flushes in a row that used little of the vertex
+	// and index storage.
+	lightFrames int
+
 	uint32sBuffer uint32sBuffer
 	finalizers    []func()
 }
@@ -120,6 +124,33 @@ type commandQueue struct {
 // A finalizer is executed when the command queue is flushed at the end of the frame.
 func (q *commandQueue) addFinalizer(f func()) {
 	q.finalizers = append(q.finalizers, f)
+}
+
+// lightFrameLimit is how many flushes in a row must use little of the geometry
+// storage before it is released.
+const lightFrameLimit = 16
+
+// resetGeometry empties the vertex and index buffers. Storage of more than
+// 256 KiB is released after lightFrameLimit flushes in a row that each used less
+// than an eighth of it.
+//
+// A single light flush does not release anything, so content whose size varies
+// from frame to frame keeps its storage.
+func (q *commandQueue) resetGeometry() {
+	const minReleasableWords = (256 << 10) / 4
+	capacity := cap(q.vertices) + cap(q.indices)
+	if capacity > minReleasableWords && len(q.vertices)+len(q.indices) < capacity/8 {
+		q.lightFrames++
+	} else {
+		q.lightFrames = 0
+	}
+	if q.lightFrames >= lightFrameLimit {
+		q.lightFrames = 0
+		q.vertices, q.indices = nil, nil
+		return
+	}
+	q.vertices = q.vertices[:0]
+	q.indices = q.indices[:0]
 }
 
 func (q *commandQueue) appendIndices(indices []uint32, offset uint32) {
@@ -322,8 +353,7 @@ func (q *commandQueue) flush(graphicsDriver graphicsdriver.Graphics, mode graphi
 			q.commands[i] = nil
 		}
 		q.commands = q.commands[:0]
-		q.vertices = q.vertices[:0]
-		q.indices = q.indices[:0]
+		q.resetGeometry()
 		q.tmpNumVertexFloats = 0
 
 		if mode != graphicsdriver.FlushModeIntermediate {
