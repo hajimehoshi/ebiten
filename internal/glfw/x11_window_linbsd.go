@@ -140,13 +140,18 @@ func drainEmptyEvents() {
 // the specified window or the timeout period elapses (ICCCM section 4.2.2).
 func waitForVisibilityNotify(window *Window) bool {
 	var dummy _XEvent
-	timeout := 0.1
+	deadline := time.Now().Add(100 * time.Millisecond)
+	fds := []unix.PollFd{{Fd: int32(xConnectionNumber(_glfw.platformWindow.display)), Events: unix.POLLIN}}
 
 	for !xCheckTypedWindowEvent(_glfw.platformWindow.display,
 		window.platform.handle,
 		_VisibilityNotify,
 		&dummy) {
-		if !waitForX11Event(&timeout) {
+		// waitForX11Event returns at once while any event is queued, so it would
+		// spin here on an unrelated one. Wait for more data from the server
+		// instead, up to the deadline.
+		timeout := time.Until(deadline).Seconds()
+		if timeout <= 0 || !waitForData(fds, &timeout) {
 			return false
 		}
 	}
