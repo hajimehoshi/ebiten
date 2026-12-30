@@ -151,13 +151,6 @@ func (s *Shader) Deallocate() {
 	s.deallocate()
 }
 
-// IsInternalShaderCreatedForTesting reports whether the graphics driver has created the shader.
-func (s *Shader) IsInternalShaderCreatedForTesting() bool {
-	theLocks.lockBackends()
-	defer theLocks.unlockBackends()
-	return s.shader != nil && s.shader.IsCreatedForTesting()
-}
-
 func (s *Shader) deallocate() {
 	s.cleanup.Stop()
 	if s.shader == nil {

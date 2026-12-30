@@ -50,11 +50,6 @@ func (s *Shader) Deallocate() {
 	s.shader.Deallocate()
 }
 
-// IsInternalShaderCreatedForTesting reports whether the graphics driver has created the shader.
-func (s *Shader) IsInternalShaderCreatedForTesting() bool {
-	return s.shader.IsInternalShaderCreatedForTesting()
-}
-
 func (s *Shader) AppendUniforms(dst []uint32, uniforms map[string]any) []uint32 {
 	origLen := len(dst)
 	if cap(dst)-len(dst) >= s.uniformDwordCount {

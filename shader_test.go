@@ -25,6 +25,11 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/internal/builtinshader"
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicscommand"
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
+	"github.com/hajimehoshi/ebiten/v2/internal/legacyshader"
+	"github.com/hajimehoshi/ebiten/v2/internal/shaderir"
+	"github.com/hajimehoshi/ebiten/v2/internal/ui"
 )
 
 func TestShaderFill(t *testing.T) {
@@ -3577,37 +3582,65 @@ func Fragment(dstPos vec4, src0Pos vec2, color vec4) vec4 {
 	})
 }
 
+// shaderCreationObserver is a graphics driver that records whether the shader with the given source ID is created.
+type shaderCreationObserver struct {
+	graphicsdriver.Graphics
+	sourceID shaderir.SourceID
+	created  bool
+}
+
+func (g *shaderCreationObserver) NewShader(program *shaderir.Program) (graphicsdriver.Shader, error) {
+	shader, err := g.Graphics.NewShader(program)
+	if err != nil {
+		return nil, err
+	}
+	if program.SourceID == g.sourceID {
+		g.created = true
+	}
+	return shader, nil
+}
+
 // Issue #3881
 func TestShaderInternalShaderCreatedBeforeFirstDraw(t *testing.T) {
-	s, err := ebiten.NewShader([]byte(`//kage:unit pixels
+	// Use a source that no other test uses, as the shader is identified by its source ID.
+	src := []byte(`//kage:unit pixels
 
 package main
 
 func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
-	return vec4(0, 1, 0, 1)
+	return vec4(0x38, 0x81, 0, 0xff) / 0xff
 }
-`))
+`)
+	id, err := legacyshader.CalcSourceID(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := ebiten.NewShader(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Deallocate()
 
 	// Flush the graphics commands without drawing with the shader.
-	img := ebiten.NewImage(1, 1)
-	defer img.Deallocate()
-	img.Fill(color.White)
-	_ = img.At(0, 0)
+	g := &shaderCreationObserver{
+		Graphics: ui.Get().GraphicsDriverForTesting(),
+		sourceID: id,
+	}
+	if err := graphicscommand.FlushCommands(g, graphicsdriver.FlushModeIntermediate); err != nil {
+		t.Fatal(err)
+	}
 
 	// The graphics driver must have created the shader, and on Metal must have started compiling it,
 	// before its first draw.
-	if !s.IsInternalShaderCreatedForTesting() {
-		t.Errorf("the internal shader must be created before the first draw")
+	if !g.created {
+		t.Error("the graphics driver must create the shader before the first draw")
 	}
 
 	dst := ebiten.NewImage(1, 1)
 	defer dst.Deallocate()
 	dst.DrawRectShader(1, 1, s, nil)
-	if got, want := dst.At(0, 0), (color.RGBA{R: 0, G: 0xff, B: 0, A: 0xff}); got != want {
+	if got, want := dst.At(0, 0), (color.RGBA{R: 0x38, G: 0x81, B: 0, A: 0xff}); got != want {
 		t.Errorf("got: %v, want: %v", got, want)
 	}
 }

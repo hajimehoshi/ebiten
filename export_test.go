@@ -72,8 +72,3 @@ func (i *Image) CachedPixelsSizeForTesting() int {
 	}
 	return size
 }
-
-// IsInternalShaderCreatedForTesting reports whether the graphics driver has created the shader.
-func (s *Shader) IsInternalShaderCreatedForTesting() bool {
-	return s.shader.IsInternalShaderCreatedForTesting()
-}
