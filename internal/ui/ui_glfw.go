@@ -1659,14 +1659,6 @@ func (u *glfwBackend) updateIconIfNeeded() error {
 		if u.isTerminated() {
 			return nil
 		}
-		// Keep icon images pending while fullscreen, where SetIcon fails (#1578).
-		f, err := u.isFullscreen()
-		if err != nil {
-			return err
-		}
-		if f {
-			return nil
-		}
 		if err := u.window.SetIcon(a.newImgs); err != nil {
 			return err
 		}
