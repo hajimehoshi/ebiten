@@ -329,11 +329,6 @@ func (r *Resampling) block(index int64) ([]float64, []float64, error) {
 			n, err := r.source.Read(buf[c:])
 			c += n
 			if n == 0 && err == nil {
-				// Preserve the existing silence padding past a declared end.
-				if length := r.srcLength(); length >= 0 && blockStart+int64(c) >= length {
-					r.lastReadSrcBlockValid = false
-					break
-				}
 				err = errSourceNotReady
 			}
 			if err != nil {

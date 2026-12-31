@@ -1141,7 +1141,7 @@ func TestResampleReaderDeclaredLength(t *testing.T) {
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			for _, frames := range []int{32, 4096} {
+			for _, frames := range []int{32, 4090, 4096} {
 				t.Run(strconv.Itoa(frames), func(t *testing.T) {
 					length := frames * c.bytesPerFrame
 					src := bytes.NewBuffer(append(make([]byte, length), bytes.Repeat(c.nonzeroFrame, frames)...))
