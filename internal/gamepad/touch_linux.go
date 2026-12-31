@@ -56,8 +56,9 @@ func classifyEvdev(evBits, keyBits, absBits []byte, props func() ([]byte, error)
 		}
 	}
 	// Tablets, touchscreens, touchpads, and the absolute mice of virtual machines have absolute axes
-	// too, and so do keyboards with a volume axis (#2039).
-	if !hasGamepadButton(keyBits) && (hasPointerButton(keyBits) || !hasGamepadAxis(absBits)) {
+	// too, and so do keyboards with a volume axis (#2039). The buttons of a large tablet pad run into
+	// the gamepad buttons, so the pen is checked first.
+	if hasPen(keyBits) || !hasGamepadAxis(absBits) || (!hasGamepadButton(keyBits) && hasPointerButton(keyBits)) {
 		return evdevKindOther, nil
 	}
 	propBits, err := props()
@@ -84,6 +85,11 @@ func hasGamepadButton(keyBits []byte) bool {
 	return isAnyBitSet(keyBits, _BTN_JOYSTICK, _BTN_DIGI-1) ||
 		isAnyBitSet(keyBits, _BTN_DPAD_UP, _BTN_DPAD_RIGHT) ||
 		isAnyBitSet(keyBits, _BTN_TRIGGER_HAPPY1, _BTN_TRIGGER_HAPPY40)
+}
+
+// hasPen reports whether the key bits have the pen or the stylus button of a tablet.
+func hasPen(keyBits []byte) bool {
+	return isBitSet(keyBits, _BTN_TOOL_PEN) || isBitSet(keyBits, _BTN_STYLUS)
 }
 
 // hasPointerButton reports whether the key bits have a mouse button or a digitizer code.

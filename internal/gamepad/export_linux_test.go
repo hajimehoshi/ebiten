@@ -47,12 +47,11 @@ const (
 	BTN_1              = 0x101
 	BTN_LEFT           = _BTN_MOUSE
 	BTN_RIGHT          = 0x111
-	BTN_TRIGGER        = _BTN_JOYSTICK
 	BTN_SOUTH          = _BTN_A
-	BTN_TOOL_PEN       = _BTN_DIGI
+	BTN_TOOL_PEN       = _BTN_TOOL_PEN
 	BTN_TOOL_FINGER    = 0x145
 	BTN_TOUCH          = 0x14a
-	BTN_STYLUS         = 0x14b
+	BTN_STYLUS         = _BTN_STYLUS
 	BTN_TOOL_DOUBLETAP = 0x14d
 	BTN_GEAR_UP        = 0x151
 	KEY_VOLUMEUP       = 0x73

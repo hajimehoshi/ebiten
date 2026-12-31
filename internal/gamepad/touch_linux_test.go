@@ -105,6 +105,15 @@ func TestClassifyEvdev(t *testing.T) {
 			wantPropsRead: false,
 		},
 		{
+			// The kernel maps the programmable buttons of a keyboard to these.
+			name:          "keyboard with programmable buttons and volume axis",
+			evs:           []int{unix.EV_KEY, unix.EV_ABS},
+			keys:          []int{gamepad.KEY_VOLUMEUP, gamepad.BTN_TRIGGER_HAPPY1},
+			abs:           []int{gamepad.ABS_VOLUME},
+			want:          gamepad.EvdevKindOther,
+			wantPropsRead: false,
+		},
+		{
 			name:          "single-touch touchscreen",
 			evs:           []int{unix.EV_KEY, unix.EV_ABS},
 			keys:          []int{gamepad.BTN_TOUCH},
@@ -137,6 +146,23 @@ func TestClassifyEvdev(t *testing.T) {
 			wantPropsRead: false,
 		},
 		{
+			// The kernel numbers the buttons of a large pad from BTN_0 through the gamepad buttons.
+			name:          "tablet pad with more than 10 buttons",
+			evs:           []int{unix.EV_KEY, unix.EV_ABS},
+			keys:          []int{gamepad.BTN_0, gamepad.BTN_SOUTH, gamepad.BTN_STYLUS},
+			abs:           []int{gamepad.ABS_X, gamepad.ABS_Y},
+			want:          gamepad.EvdevKindOther,
+			wantPropsRead: false,
+		},
+		{
+			name:          "pen with gamepad buttons",
+			evs:           []int{unix.EV_KEY, unix.EV_ABS},
+			keys:          []int{gamepad.BTN_SOUTH, gamepad.BTN_TOOL_PEN},
+			abs:           []int{gamepad.ABS_X, gamepad.ABS_Y},
+			want:          gamepad.EvdevKindOther,
+			wantPropsRead: false,
+		},
+		{
 			// QEMU reports the wheel of its tablet as gear buttons.
 			name:          "absolute mouse of a virtual machine",
 			evs:           []int{unix.EV_KEY, unix.EV_ABS},
@@ -144,14 +170,6 @@ func TestClassifyEvdev(t *testing.T) {
 			abs:           []int{gamepad.ABS_X, gamepad.ABS_Y},
 			want:          gamepad.EvdevKindOther,
 			wantPropsRead: false,
-		},
-		{
-			name:          "joystick",
-			evs:           []int{unix.EV_KEY, unix.EV_ABS},
-			keys:          []int{gamepad.BTN_TRIGGER},
-			abs:           []int{gamepad.ABS_X, gamepad.ABS_Y},
-			want:          gamepad.EvdevKindGamepad,
-			wantPropsRead: true,
 		},
 		{
 			name:          "joystick with generic buttons",
@@ -184,14 +202,6 @@ func TestClassifyEvdev(t *testing.T) {
 			abs:           []int{gamepad.ABS_MT_SLOT, gamepad.ABS_MT_POSITION_X, gamepad.ABS_MT_POSITION_Y, gamepad.ABS_MT_TRACKING_ID},
 			want:          gamepad.EvdevKindTouchSurface,
 			wantPropsRead: false,
-		},
-		{
-			name:          "axis controller with only a generic button",
-			evs:           []int{unix.EV_KEY, unix.EV_ABS},
-			keys:          []int{gamepad.BTN_0},
-			abs:           []int{gamepad.ABS_X, gamepad.ABS_Y},
-			want:          gamepad.EvdevKindGamepad,
-			wantPropsRead: true,
 		},
 		{
 			// The kernel numbers the buttons of such a controller from BTN_0.

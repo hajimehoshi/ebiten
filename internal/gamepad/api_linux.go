@@ -56,6 +56,8 @@ const (
 	_BTN_MOUSE    = 0x110
 	_BTN_JOYSTICK = 0x120
 	_BTN_DIGI     = 0x140
+	_BTN_TOOL_PEN = 0x140
+	_BTN_STYLUS   = 0x14b
 	_BTN_WHEEL    = 0x150
 
 	_BTN_MISC       = 0x100
