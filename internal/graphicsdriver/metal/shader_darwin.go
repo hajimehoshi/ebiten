@@ -20,7 +20,6 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/cocoa"
-
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal/mtl"
 	"github.com/hajimehoshi/ebiten/v2/internal/shaderir"
@@ -46,40 +45,25 @@ type Shader struct {
 
 	ir *shaderir.Program
 
-	initCh  chan shaderInitResult
-	initErr error
-	lib     mtl.Library
-	fs      mtl.Function
-	vs      mtl.Function
-	rpss    map[shaderRpsKey]mtl.RenderPipelineState
+	job *shaderCompileJob
+	shaderInitResult
+
+	mu       sync.Mutex
+	disposed bool
+	rpss     map[shaderRpsKey]mtl.RenderPipelineState
 }
 
-// A full queue applies backpressure to shader creation during large batches.
-var shaderCompileQueue = sync.OnceValue(func() chan func() {
-	jobs := make(chan func(), 16)
-	for range 2 {
-		go func() {
-			for job := range jobs {
-				job()
-			}
-		}()
-	}
-	return jobs
-})
-
-func newShader(id graphicsdriver.ShaderID, graphics *Graphics, device mtl.Device, program *shaderir.Program) (*Shader, error) {
-	ch := make(chan shaderInitResult, 1)
+func newShader(id graphicsdriver.ShaderID, graphics *Graphics, device mtl.Device, program *shaderir.Program) *Shader {
 	s := &Shader{
 		id:       id,
 		graphics: graphics,
 		ir:       program,
-		initCh:   ch,
 		rpss:     map[shaderRpsKey]mtl.RenderPipelineState{},
 	}
-	shaderCompileQueue() <- func() {
-		ch <- compileShader(device, program)
-	}
-	return s, nil
+	s.job = scheduleShaderCompile(shaderCompileQueue(), func() {
+		s.shaderInitResult = compileShader(device, program)
+	})
+	return s
 }
 
 func (s *Shader) ID() graphicsdriver.ShaderID {
@@ -87,20 +71,18 @@ func (s *Shader) ID() graphicsdriver.ShaderID {
 }
 
 func (s *Shader) awaitInitialization() error {
-	if s.initCh == nil {
-		return s.initErr
-	}
-	res := <-s.initCh
-	s.initCh = nil
-	s.lib = res.lib
-	s.vs = res.vs
-	s.fs = res.fs
-	s.initErr = res.err
-	return s.initErr
+	s.job.run()
+	return s.err
 }
 
 func (s *Shader) Dispose() {
-	_ = s.awaitInitialization()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.disposed {
+		return
+	}
+	s.disposed = true
+	s.job.cancelAndWait()
 	for key, rps := range s.rpss {
 		rps.Release()
 		delete(s.rpss, key)
@@ -177,16 +159,21 @@ func compileShader(device mtl.Device, ir *shaderir.Program) (res shaderInitResul
 }
 
 func (s *Shader) RenderPipelineState(view *view, blend graphicsdriver.Blend, screen bool) (mtl.RenderPipelineState, error) {
-	if err := s.awaitInitialization(); err != nil {
-		return mtl.RenderPipelineState{}, err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.disposed {
+		return mtl.RenderPipelineState{}, fmt.Errorf("metal: shader is disposed")
 	}
-
 	key := shaderRpsKey{
 		blend:  blend,
 		screen: screen,
 	}
 	if rps, ok := s.rpss[key]; ok {
 		return rps, nil
+	}
+
+	if err := s.awaitInitialization(); err != nil {
+		return mtl.RenderPipelineState{}, err
 	}
 
 	rpld := mtl.RenderPipelineDescriptor{

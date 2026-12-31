@@ -85,27 +85,28 @@ type Shader struct {
 	cleanup runtime.Cleanup
 }
 
+var compileShadersEarly bool
+
 func NewShader(ir *shaderir.Program, name string) *Shader {
 	s := &Shader{
 		ir:   ir,
 		name: name,
 	}
 
-	// Create the internal shader now instead of at the first draw, so that a graphics driver can start
-	// compiling the shader before it is used (#3881).
-	// Before the game starts, the graphics driver is not available yet. Defer the creation until the
-	// first frame in this case.
+	// Drivers that compile asynchronously can start work before the first draw (#3881).
+	// Outside a frame, check the active driver when the next frame begins.
 	theLocks.lockBackends()
 	defer theLocks.unlockBackends()
 
 	if !inFrame {
 		appendDeferred(func() {
-			s.ensureShader()
+			if compileShadersEarly {
+				s.ensureShader()
+			}
 		})
-		return s
+	} else if compileShadersEarly {
+		s.ensureShader()
 	}
-
-	s.ensureShader()
 	return s
 }
 

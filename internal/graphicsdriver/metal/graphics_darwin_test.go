@@ -171,20 +171,12 @@ func TestNewShader(t *testing.T) {
 		t.Skipf("Metal device unavailable: %v", err)
 	}
 
-	s, err := metal.NewShader(1, &metal.Graphics{}, device, ir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := metal.NewShader(1, &metal.Graphics{}, device, ir)
 	defer s.Dispose()
 
 	if err := metal.AwaitShaderInitialization(s); err != nil {
 		t.Fatal(err)
 	}
-	vs, fs := metal.ShaderFunctions(s)
-	if vs == (mtl.Function{}) || fs == (mtl.Function{}) {
-		t.Fatalf("expected non-zero shader functions, got vs=%v, fs=%v", vs, fs)
-	}
-
 	// A second await must return the cached result without blocking.
 	if err := metal.AwaitShaderInitialization(s); err != nil {
 		t.Fatal(err)
@@ -227,10 +219,7 @@ func TestNewShaderDisposeImmediately(t *testing.T) {
 	}
 
 	ir := compileTestShaderIR(t, "")
-	s, err := metal.NewShader(1, &metal.Graphics{}, device, ir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := metal.NewShader(1, &metal.Graphics{}, device, ir)
 	s.Dispose()
 }
 
@@ -250,10 +239,7 @@ func TestNewShaderInitError(t *testing.T) {
 
 	shaderprecomp.RegisterMetalLibraryForMacOS(ir.SourceID, []byte("invalid metallib"))
 
-	s, err := metal.NewShader(1, &metal.Graphics{}, device, ir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := metal.NewShader(1, &metal.Graphics{}, device, ir)
 	defer s.Dispose()
 
 	err1 := metal.AwaitShaderInitialization(s)

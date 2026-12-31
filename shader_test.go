@@ -3631,10 +3631,10 @@ func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
 		t.Fatal(err)
 	}
 
-	// The graphics driver must have created the shader, and on Metal must have started compiling it,
-	// before its first draw.
-	if !g.created {
-		t.Error("the graphics driver must create the shader before the first draw")
+	// Metal creates the driver shader early so it can schedule compilation.
+	// Other drivers create it on demand.
+	if want := ui.Get().GraphicsLibrary() == ui.GraphicsLibraryMetal; g.created != want {
+		t.Errorf("shader created before first draw = %t, want %t", g.created, want)
 	}
 
 	dst := ebiten.NewImage(1, 1)
