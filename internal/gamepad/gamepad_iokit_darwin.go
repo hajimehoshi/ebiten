@@ -36,9 +36,45 @@ type nativeGamepadsIOKit struct {
 	devicesToRemove []_IOHIDDeviceRef
 	devicesMu       sync.Mutex
 
-	// deferredDevices maps devices claimed by GameController to their I/O Registry entry IDs
-	// (zero if unavailable), holding one reference per device until fallback registration or disconnection.
-	deferredDevices map[_IOHIDDeviceRef]uint64
+	// claimedDevices holds the devices claimed by GameController, with one reference per device until
+	// disconnection.
+	claimedDevices map[_IOHIDDeviceRef]*claimedHIDDevice
+}
+
+// gcDeliveryTimeout is how long GameController is given to deliver a controller for a device it claims.
+const gcDeliveryTimeout = time.Second
+
+// claimedHIDDevice is the state of a device claimed by GameController.
+type claimedHIDDevice struct {
+	// registryID is the device's I/O Registry entry ID, or zero if unavailable.
+	registryID uint64
+
+	// deadline is when the IOKit backend takes over the device unless GameController delivers it.
+	deadline time.Time
+
+	// takenOver reports whether the IOKit backend provides the device instead of GameController.
+	takenOver bool
+}
+
+// update decides whether the IOKit backend provides the device, given the device's current state in
+// the GameController backend.
+func (c *claimedHIDDevice) update(state gcClaimState, now time.Time) {
+	switch state {
+	case gcClaimAccepted:
+		c.takenOver = false
+		// At an unplug, the controller can disappear before the device does. Restarting the wait keeps
+		// the device from being taken over in between.
+		c.deadline = now.Add(gcDeliveryTimeout)
+	case gcClaimUnresolved:
+		c.deadline = now.Add(gcDeliveryTimeout)
+	case gcClaimRejected:
+		c.takenOver = true
+	case gcClaimUndelivered:
+		// supportsHIDDevice: can return YES for a device GameController never delivers (#4157).
+		if !now.Before(c.deadline) {
+			c.takenOver = true
+		}
+	}
 }
 
 // theIOKitGamepads is the running IOKit backend. The C device callbacks reference
@@ -163,15 +199,12 @@ func (g *nativeGamepadsIOKit) update(gamepads *gamepads) error {
 	defer g.devicesMu.Unlock()
 
 	for _, device := range g.devicesToAdd {
-		if _, ok := g.deferredDevices[device]; ok {
+		if _, ok := g.claimedDevices[device]; ok {
 			_CFRelease(_CFTypeRef(device))
 			continue
 		}
 		if gcSupportsHIDDevice(device) {
-			if g.deferredDevices == nil {
-				g.deferredDevices = map[_IOHIDDeviceRef]uint64{}
-			}
-			g.deferredDevices[device] = hidDeviceRegistryID(device)
+			g.addClaimedDevice(device)
 			continue
 		}
 		if !g.addDevice(device, gamepads) {
@@ -180,42 +213,67 @@ func (g *nativeGamepadsIOKit) update(gamepads *gamepads) error {
 		}
 	}
 	for _, device := range g.devicesToRemove {
-		if _, ok := g.deferredDevices[device]; ok {
-			delete(g.deferredDevices, device)
+		if _, ok := g.claimedDevices[device]; ok {
+			delete(g.claimedDevices, device)
 			_CFRelease(_CFTypeRef(device))
 		}
-		for {
-			gp := gamepads.find(func(gp *Gamepad) bool {
-				n, ok := gp.native.(*nativeGamepadHID)
-				return ok && n.device == device
-			})
-			if gp == nil {
-				break
-			}
-			gp.close()
-			gamepads.remove(func(gamepad *Gamepad) bool {
-				return gamepad == gp
-			})
-		}
+		removeHIDGamepad(device, gamepads)
 		_CFRelease(_CFTypeRef(device))
 	}
-	// The GC backend updates first. Its rejection records persist until GC disconnection,
-	// so either callback can arrive first, with any number of updates between them.
-	for device, id := range g.deferredDevices {
-		// A false isKnownRejectedHIDDevice result means no rejected controller has been matched yet:
-		// GC may accept the device, its callback or lookup may be pending, or lookup may be unavailable.
-		// Keep the device deferred for another check next tick or until disconnection.
-		if id == 0 || !theGCGamepads.isKnownRejectedHIDDevice(id) {
-			continue
-		}
-		delete(g.deferredDevices, device)
-		if !g.addDevice(device, gamepads) {
-			_CFRelease(_CFTypeRef(device))
-		}
-	}
+	g.updateClaimedDevices(gamepads)
 	g.devicesToAdd = g.devicesToAdd[:0]
 	g.devicesToRemove = g.devicesToRemove[:0]
 	return nil
+}
+
+// addClaimedDevice starts tracking a device claimed by GameController. addClaimedDevice consumes the
+// caller's reference to device.
+func (g *nativeGamepadsIOKit) addClaimedDevice(device _IOHIDDeviceRef) {
+	if g.claimedDevices == nil {
+		g.claimedDevices = map[_IOHIDDeviceRef]*claimedHIDDevice{}
+	}
+	g.claimedDevices[device] = &claimedHIDDevice{
+		registryID: hidDeviceRegistryID(device),
+		deadline:   time.Now().Add(gcDeliveryTimeout),
+	}
+}
+
+// updateClaimedDevices takes over the claimed devices that GameController does not provide, and gives
+// back the ones it provides after all.
+func (g *nativeGamepadsIOKit) updateClaimedDevices(gamepads *gamepads) {
+	now := time.Now()
+	for device, claimed := range g.claimedDevices {
+		wasTakenOver := claimed.takenOver
+		// The GC backend updates first, so a controller it has just registered is already visible here.
+		claimed.update(theGCGamepads.hidDeviceClaimState(claimed.registryID), now)
+		switch {
+		case !wasTakenOver && claimed.takenOver:
+			// claimedDevices keeps its own reference, so the gamepad needs another one.
+			_CFRetain(_CFTypeRef(device))
+			if !g.addDevice(device, gamepads) {
+				_CFRelease(_CFTypeRef(device))
+			}
+		case wasTakenOver && !claimed.takenOver:
+			removeHIDGamepad(device, gamepads)
+		}
+	}
+}
+
+// removeHIDGamepad removes the IOKit gamepads for device from the gamepad list.
+func removeHIDGamepad(device _IOHIDDeviceRef, gamepads *gamepads) {
+	for {
+		gp := gamepads.find(func(gp *Gamepad) bool {
+			n, ok := gp.native.(*nativeGamepadHID)
+			return ok && n.device == device
+		})
+		if gp == nil {
+			break
+		}
+		gp.close()
+		gamepads.remove(func(gamepad *Gamepad) bool {
+			return gamepad == gp
+		})
+	}
 }
 
 // hidDeviceProperty returns the device's property for the given null-terminated key name.

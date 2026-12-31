@@ -713,9 +713,24 @@ func (g *nativeGamepadGC) updateGCGamepad() {
 // gcHIDDeviceRegistryIDs returns the registry IDs of a controller's underlying HID devices
 // and whether no further lookup retries are needed. Incomplete lookups return nil, false.
 func gcHIDDeviceRegistryIDs(controller objc.ID) ([]uint64, bool) {
+	// The IOKit functions are available only with the IOKit backend.
 	if _IOHIDServiceClientGetRegistryID == nil {
 		return nil, true
 	}
+	ids, servicesComplete := gcHIDDeviceRegistryIDsFromServices(controller)
+	if len(ids) > 0 {
+		return ids, servicesComplete
+	}
+	// hidServices can stay empty, and then only the components identify the device.
+	ids, componentsComplete := gcHIDDeviceRegistryIDsFromComponents(controller)
+	if len(ids) > 0 {
+		return ids, componentsComplete
+	}
+	return nil, servicesComplete && componentsComplete
+}
+
+// gcHIDDeviceRegistryIDsFromServices is gcHIDDeviceRegistryIDs for the controller's HID services.
+func gcHIDDeviceRegistryIDsFromServices(controller objc.ID) ([]uint64, bool) {
 	// hidServices and service are private selectors used by GameController's HID backend.
 	// Missing selectors leave ownership with GameController because the device cannot be identified.
 	hidServicesSelector := objc.RegisterName("hidServices")
@@ -753,4 +768,34 @@ func gcHIDDeviceRegistryIDs(controller objc.ID) ([]uint64, bool) {
 		ids = append(ids, id)
 	}
 	return ids, true
+}
+
+// gcHIDDeviceRegistryIDsFromComponents is gcHIDDeviceRegistryIDs for the controller's components.
+func gcHIDDeviceRegistryIDsFromComponents(controller objc.ID) ([]uint64, bool) {
+	// components and registryID are private selectors. The component with the HID information has the
+	// registry ID of the HID service as an NSNumber.
+	componentsSelector := objc.RegisterName("components")
+	registryIDSelector := objc.RegisterName("registryID")
+	if controller.Send(sel_respondsToSelector, componentsSelector) == 0 {
+		return nil, true
+	}
+	components := controller.Send(componentsSelector)
+	count := int(components.Send(sel_count))
+	var ids []uint64
+	for i := range count {
+		component := components.Send(sel_objectAtIndex, i)
+		if component.Send(sel_respondsToSelector, registryIDSelector) == 0 {
+			continue
+		}
+		registryID := component.Send(registryIDSelector)
+		if registryID == 0 {
+			return nil, false
+		}
+		id := hidDeviceRegistryIDForService(objc.Send[uint64](registryID, objc.RegisterName("unsignedLongLongValue")))
+		if id == 0 {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	return ids, len(ids) > 0
 }
