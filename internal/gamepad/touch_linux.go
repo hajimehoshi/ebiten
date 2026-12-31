@@ -29,8 +29,8 @@ import (
 type evdevKind int
 
 const (
-	// evdevKindOther is a node that is neither: a keyboard, a mouse, or the motion sensors of a
-	// controller, which the kernel registers as an accelerometer device of its own.
+	// evdevKindOther is a node that is neither: a keyboard, a mouse, a tablet, or the motion sensors
+	// of a controller, which the kernel registers as an accelerometer device of its own.
 	evdevKindOther evdevKind = iota
 
 	// evdevKindGamepad is a node with absolute axes that is polled for buttons, axes, and hats.
@@ -51,22 +51,14 @@ func classifyEvdev(evBits, keyBits, absBits []byte, props func() ([]byte, error)
 	}
 	if isBitSet(absBits, _ABS_MT_SLOT) && isBitSet(absBits, _ABS_MT_POSITION_X) &&
 		isBitSet(absBits, _ABS_MT_POSITION_Y) && isBitSet(absBits, _ABS_MT_TRACKING_ID) {
-		hasGamepadButton := false
-		for code := _BTN_JOYSTICK; code < _BTN_DIGI; code++ {
-			if isBitSet(keyBits, code) {
-				hasGamepadButton = true
-				break
-			}
-		}
-		for code := _BTN_DPAD_UP; code <= _BTN_DPAD_RIGHT; code++ {
-			if isBitSet(keyBits, code) {
-				hasGamepadButton = true
-				break
-			}
-		}
-		if !hasGamepadButton {
+		if !hasGamepadButton(keyBits) {
 			return evdevKindTouchSurface, nil
 		}
+	}
+	// Tablets, touchscreens, touchpads, and the absolute mice of virtual machines have absolute axes
+	// too, and so do keyboards with a volume axis (#2039).
+	if !hasGamepadButton(keyBits) && (hasPointerButton(keyBits) || !hasGamepadAxis(absBits)) {
+		return evdevKindOther, nil
 	}
 	propBits, err := props()
 	if err != nil {
@@ -76,6 +68,38 @@ func classifyEvdev(evBits, keyBits, absBits []byte, props func() ([]byte, error)
 		return evdevKindOther, nil
 	}
 	return evdevKindGamepad, nil
+}
+
+func isAnyBitSet(s []byte, first, last int) bool {
+	for bit := first; bit <= last; bit++ {
+		if isBitSet(s, bit) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasGamepadButton reports whether the key bits have a button of a joystick or a gamepad.
+func hasGamepadButton(keyBits []byte) bool {
+	return isAnyBitSet(keyBits, _BTN_JOYSTICK, _BTN_DIGI-1) ||
+		isAnyBitSet(keyBits, _BTN_DPAD_UP, _BTN_DPAD_RIGHT) ||
+		isAnyBitSet(keyBits, _BTN_TRIGGER_HAPPY1, _BTN_TRIGGER_HAPPY40)
+}
+
+// hasPointerButton reports whether the key bits have a mouse button or a digitizer code.
+func hasPointerButton(keyBits []byte) bool {
+	if isAnyBitSet(keyBits, _BTN_DIGI, _BTN_WHEEL-1) {
+		return true
+	}
+	// The generic buttons of a controller with more than 16 of them run into the mouse buttons.
+	return !isBitSet(keyBits, _BTN_MOUSE-1) && isAnyBitSet(keyBits, _BTN_MOUSE, _BTN_JOYSTICK-1)
+}
+
+// hasGamepadAxis reports whether the absolute axis bits have an axis or a hat of a joystick or a
+// gamepad.
+func hasGamepadAxis(absBits []byte) bool {
+	return isAnyBitSet(absBits, _ABS_X, _ABS_BRAKE) ||
+		isAnyBitSet(absBits, _ABS_HAT0X, _ABS_HAT3Y)
 }
 
 // maxTouchSlots bounds the slots read from a touch surface node, whatever it reports.

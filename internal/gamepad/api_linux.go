@@ -31,6 +31,7 @@ const (
 	_ABS_RX    = 0x03
 	_ABS_RY    = 0x04
 	_ABS_RZ    = 0x05
+	_ABS_BRAKE = 0x0a
 	_ABS_HAT0X = 0x10
 	_ABS_HAT0Y = 0x11
 	_ABS_HAT1X = 0x12
@@ -49,10 +50,13 @@ const (
 	_INPUT_PROP_ACCELEROMETER = 0x06
 	_INPUT_PROP_CNT           = 0x20
 
-	// BTN_JOYSTICK up to BTN_DIGI are the buttons of joysticks and gamepads; the digitizer codes
-	// that follow are those of touch devices.
+	// BTN_JOYSTICK up to BTN_DIGI are the buttons of joysticks and gamepads. The mouse buttons
+	// precede them, and the digitizer codes that follow, up to BTN_WHEEL, are those of touch devices
+	// and tablets.
+	_BTN_MOUSE    = 0x110
 	_BTN_JOYSTICK = 0x120
 	_BTN_DIGI     = 0x140
+	_BTN_WHEEL    = 0x150
 
 	_BTN_MISC       = 0x100
 	_BTN_GAMEPAD    = 0x130
@@ -75,6 +79,10 @@ const (
 	_BTN_DPAD_DOWN  = 0x221
 	_BTN_DPAD_LEFT  = 0x222
 	_BTN_DPAD_RIGHT = 0x223
+
+	// BTN_TRIGGER_HAPPY1 up to BTN_TRIGGER_HAPPY40 are the additional buttons of joysticks.
+	_BTN_TRIGGER_HAPPY1  = 0x2c0
+	_BTN_TRIGGER_HAPPY40 = 0x2e7
 
 	_IOC_NONE  = 0
 	_IOC_WRITE = 1

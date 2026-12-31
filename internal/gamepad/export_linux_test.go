@@ -33,18 +33,32 @@ const (
 	ABS_X              = _ABS_X
 	ABS_Y              = _ABS_Y
 	ABS_RZ             = _ABS_RZ
+	ABS_THROTTLE       = 0x06
 	ABS_HAT0X          = _ABS_HAT0X
 	ABS_HAT0Y          = _ABS_HAT0Y
+	ABS_PRESSURE       = 0x18
+	ABS_VOLUME         = 0x20
 	ABS_MT_SLOT        = _ABS_MT_SLOT
 	ABS_MT_POSITION_X  = _ABS_MT_POSITION_X
 	ABS_MT_POSITION_Y  = _ABS_MT_POSITION_Y
 	ABS_MT_TRACKING_ID = _ABS_MT_TRACKING_ID
 
-	BTN_LEFT           = 0x110
+	BTN_0              = 0x100
+	BTN_1              = 0x101
+	BTN_LEFT           = _BTN_MOUSE
+	BTN_RIGHT          = 0x111
+	BTN_TRIGGER        = _BTN_JOYSTICK
 	BTN_SOUTH          = _BTN_A
+	BTN_TOOL_PEN       = _BTN_DIGI
 	BTN_TOOL_FINGER    = 0x145
 	BTN_TOUCH          = 0x14a
+	BTN_STYLUS         = 0x14b
 	BTN_TOOL_DOUBLETAP = 0x14d
+	BTN_GEAR_UP        = 0x151
+	KEY_VOLUMEUP       = 0x73
+	KEY_OK             = 0x160
+	BTN_DPAD_UP        = _BTN_DPAD_UP
+	BTN_TRIGGER_HAPPY1 = _BTN_TRIGGER_HAPPY1
 
 	INPUT_PROP_ACCELEROMETER = _INPUT_PROP_ACCELEROMETER
 )
