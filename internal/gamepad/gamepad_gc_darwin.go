@@ -118,6 +118,8 @@ type gcControllerToAdd struct {
 }
 
 type gcHIDDeviceLookup struct {
+	// rejected reports whether the controller was not registered as a gamepad.
+	rejected             bool
 	hidDeviceRegistryIDs []uint64
 	// lookupComplete reports whether the HID device lookup needs no further retries.
 	lookupComplete bool
@@ -130,10 +132,28 @@ type nativeGamepadsGC struct {
 	controllersToRemove []uintptr
 	controllersMu       sync.Mutex
 
-	// rejectedControllerHIDLookups maps rejected GC controllers to their HID device lookup results,
+	// controllerHIDLookups maps the connected GC controllers to their HID device lookup results,
 	// holding one reference per controller until disconnection.
-	rejectedControllerHIDLookups map[uintptr]gcHIDDeviceLookup
+	controllerHIDLookups map[uintptr]gcHIDDeviceLookup
 }
+
+// gcClaimState is what the GameController backend knows about a HID device GameController claims.
+// When controllers disagree about a device, the greatest state applies.
+type gcClaimState int
+
+const (
+	// gcClaimUndelivered means that no connected controller belongs to the device.
+	gcClaimUndelivered gcClaimState = iota
+
+	// gcClaimUnresolved means that a registered controller might belong to the device.
+	gcClaimUnresolved
+
+	// gcClaimRejected means that a rejected controller belongs to the device.
+	gcClaimRejected
+
+	// gcClaimAccepted means that a registered controller belongs to the device.
+	gcClaimAccepted
+)
 
 // theGCGamepads is the running GameController backend. The notification blocks reference it
 // directly, as theGamepads.native is a composite backend rather than this one.
@@ -158,23 +178,26 @@ func (g *nativeGamepadsGC) update(gamepads *gamepads) error {
 	defer g.controllersMu.Unlock()
 
 	for _, c := range g.controllersToAdd {
-		if c.rejected {
-			if _, ok := g.rejectedControllerHIDLookups[c.controller]; ok {
-				objc.ID(c.controller).Send(sel_release)
-				continue
-			}
-			if g.rejectedControllerHIDLookups == nil {
-				g.rejectedControllerHIDLookups = map[uintptr]gcHIDDeviceLookup{}
-			}
-			g.rejectedControllerHIDLookups[c.controller] = gcHIDDeviceLookup{}
+		if _, ok := g.controllerHIDLookups[c.controller]; ok {
+			objc.ID(c.controller).Send(sel_release)
 			continue
 		}
-		gamepads.addGCGamepad(c.controller, c.prop)
+		if g.controllerHIDLookups == nil {
+			g.controllerHIDLookups = map[uintptr]gcHIDDeviceLookup{}
+		}
+		// The entry takes over the reference retained by addController.
+		g.controllerHIDLookups[c.controller] = gcHIDDeviceLookup{
+			rejected: c.rejected,
+		}
+		if !c.rejected {
+			objc.ID(c.controller).Send(sel_retain)
+			gamepads.addGCGamepad(c.controller, c.prop)
+		}
 	}
 	for _, controller := range g.controllersToRemove {
-		if _, ok := g.rejectedControllerHIDLookups[controller]; ok {
-			delete(g.rejectedControllerHIDLookups, controller)
-			// Release the reference retained by addController and held by rejectedControllerHIDLookups.
+		if _, ok := g.controllerHIDLookups[controller]; ok {
+			delete(g.controllerHIDLookups, controller)
+			// Release the reference retained by addController and held by controllerHIDLookups.
 			objc.ID(controller).Send(sel_release)
 		}
 		gamepads.removeGCGamepad(controller)
@@ -183,10 +206,10 @@ func (g *nativeGamepadsGC) update(gamepads *gamepads) error {
 	}
 	g.controllersToAdd = g.controllersToAdd[:0]
 	g.controllersToRemove = g.controllersToRemove[:0]
-	for controller, rejected := range g.rejectedControllerHIDLookups {
-		if !rejected.lookupComplete {
-			rejected.hidDeviceRegistryIDs, rejected.lookupComplete = gcHIDDeviceRegistryIDs(objc.ID(controller))
-			g.rejectedControllerHIDLookups[controller] = rejected
+	for controller, lookup := range g.controllerHIDLookups {
+		if !lookup.lookupComplete {
+			lookup.hidDeviceRegistryIDs, lookup.lookupComplete = gcHIDDeviceRegistryIDs(objc.ID(controller))
+			g.controllerHIDLookups[controller] = lookup
 		}
 	}
 	return nil
@@ -324,14 +347,28 @@ func (g *nativeGamepadGC) isVibrationAvailable() bool {
 	return g.leftMotor != nil || g.rightMotor != nil
 }
 
-// isKnownRejectedHIDDevice reports whether the device is known to belong to a rejected GC controller.
-func (g *nativeGamepadsGC) isKnownRejectedHIDDevice(id uint64) bool {
-	for _, rejected := range g.rejectedControllerHIDLookups {
-		if slices.Contains(rejected.hidDeviceRegistryIDs, id) {
-			return true
+// hidDeviceClaimState returns the state of the HID device with the given registry ID, which is zero if
+// unavailable.
+func (g *nativeGamepadsGC) hidDeviceClaimState(id uint64) gcClaimState {
+	if id == 0 {
+		return gcClaimUnresolved
+	}
+	state := gcClaimUndelivered
+	for _, lookup := range g.controllerHIDLookups {
+		switch {
+		case slices.Contains(lookup.hidDeviceRegistryIDs, id):
+			if lookup.rejected {
+				state = max(state, gcClaimRejected)
+			} else {
+				state = max(state, gcClaimAccepted)
+			}
+		case !lookup.rejected && len(lookup.hidDeviceRegistryIDs) == 0:
+			// The controller's devices are unknown, so it might belong to any device. Reporting the
+			// device as undelivered could list the same controller twice.
+			state = max(state, gcClaimUnresolved)
 		}
 	}
-	return false
+	return state
 }
 
 // getControllerPropertyFromController extracts controller properties via ObjC.
@@ -770,9 +807,24 @@ func (g *nativeGamepadGC) updateGCGamepad() {
 // gcHIDDeviceRegistryIDs returns the registry IDs of a controller's underlying HID devices
 // and whether no further lookup retries are needed. Incomplete lookups return nil, false.
 func gcHIDDeviceRegistryIDs(controller objc.ID) ([]uint64, bool) {
+	// The IOKit functions are available only with the IOKit backend.
 	if _IOHIDServiceClientGetRegistryID == nil {
 		return nil, true
 	}
+	ids, servicesComplete := gcHIDDeviceRegistryIDsFromServices(controller)
+	if len(ids) > 0 {
+		return ids, servicesComplete
+	}
+	// hidServices can stay empty, and then only the components identify the device.
+	ids, componentsComplete := gcHIDDeviceRegistryIDsFromComponents(controller)
+	if len(ids) > 0 {
+		return ids, componentsComplete
+	}
+	return nil, servicesComplete && componentsComplete
+}
+
+// gcHIDDeviceRegistryIDsFromServices is gcHIDDeviceRegistryIDs for the controller's HID services.
+func gcHIDDeviceRegistryIDsFromServices(controller objc.ID) ([]uint64, bool) {
 	// hidServices and service are private selectors used by GameController's HID backend.
 	// Missing selectors leave ownership with GameController because the device cannot be identified.
 	hidServicesSelector := objc.RegisterName("hidServices")
@@ -810,4 +862,34 @@ func gcHIDDeviceRegistryIDs(controller objc.ID) ([]uint64, bool) {
 		ids = append(ids, id)
 	}
 	return ids, true
+}
+
+// gcHIDDeviceRegistryIDsFromComponents is gcHIDDeviceRegistryIDs for the controller's components.
+func gcHIDDeviceRegistryIDsFromComponents(controller objc.ID) ([]uint64, bool) {
+	// components and registryID are private selectors. The component with the HID information has the
+	// registry ID of the HID service as an NSNumber.
+	componentsSelector := objc.RegisterName("components")
+	registryIDSelector := objc.RegisterName("registryID")
+	if controller.Send(sel_respondsToSelector, componentsSelector) == 0 {
+		return nil, true
+	}
+	components := controller.Send(componentsSelector)
+	count := int(components.Send(sel_count))
+	var ids []uint64
+	for i := range count {
+		component := components.Send(sel_objectAtIndex, i)
+		if component.Send(sel_respondsToSelector, registryIDSelector) == 0 {
+			continue
+		}
+		registryID := component.Send(registryIDSelector)
+		if registryID == 0 {
+			return nil, false
+		}
+		id := hidDeviceRegistryIDForService(objc.Send[uint64](registryID, objc.RegisterName("unsignedLongLongValue")))
+		if id == 0 {
+			return nil, false
+		}
+		ids = append(ids, id)
+	}
+	return ids, len(ids) > 0
 }
