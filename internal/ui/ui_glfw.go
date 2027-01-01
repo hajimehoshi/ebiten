@@ -60,6 +60,8 @@ type glfwBackend struct {
 
 	window *glfw.Window
 
+	scheduleFrameM sync.RWMutex
+
 	// The main thread receives scale changes while the game thread prepares the cursor.
 	windowContentScale atomic.Pointer[float32]
 
@@ -483,9 +485,9 @@ func (u *glfwBackend) applyFPSMode() {
 }
 
 func (u *glfwBackend) ScheduleFrame() {
-	// This check can slip past a termination running on the main thread, and then
-	// PostEmptyEvent touches GLFW's state after glfw.Terminate. PostEmptyEvent must stay
-	// harmless in that case.
+	u.scheduleFrameM.RLock()
+	defer u.scheduleFrameM.RUnlock()
+
 	if u.isTerminated() {
 		return
 	}
@@ -1472,8 +1474,11 @@ func (u *glfwBackend) update() (outsideWidth, outsideHeight float64, screenWidth
 //
 // terminateGLFW must be called from the main thread.
 func (u *glfwBackend) terminateGLFW() error {
-	// Mark termination before destroying GLFW so concurrent APIs stop accessing it.
+	// Wait for in-flight PostEmptyEvent calls and prevent new ones before destroying GLFW.
+	u.scheduleFrameM.Lock()
 	u.setTerminated()
+	u.scheduleFrameM.Unlock()
+
 	return glfw.Terminate()
 }
 
