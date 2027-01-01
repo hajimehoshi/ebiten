@@ -60,7 +60,7 @@ func newShader(id graphicsdriver.ShaderID, graphics *Graphics, device mtl.Device
 		ir:       program,
 		rpss:     map[shaderRpsKey]mtl.RenderPipelineState{},
 	}
-	s.job = scheduleShaderCompile(shaderCompileQueue(), func() {
+	s.job = theShaderCompileQueue.schedule(func() {
 		s.shaderInitResult = compileShader(device, program)
 	})
 	return s

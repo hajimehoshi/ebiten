@@ -12,47 +12,67 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package metal
+package metal_test
 
 import (
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
+
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal"
 )
 
-func TestShaderCompileFullQueue(t *testing.T) {
+func TestShaderCompileManyShaders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		queue := make(chan *shaderCompileJob, 1)
-		first := scheduleShaderCompile(queue, func() { t.Error("unexpected compilation") })
-		calls := 0
-		draw := scheduleShaderCompile(queue, func() { calls++ })
-		discard := scheduleShaderCompile(queue, func() { t.Error("compiled discarded shader") })
-		synctest.Wait()
-		if calls != 0 || <-queue != first {
-			t.Fatal("overflow compiled early or displaced a queued job")
+		const count = 100
+		queue := metal.NewShaderCompileQueue(2)
+		finish := make(chan struct{})
+		var started, compiled atomic.Int32
+		for range count {
+			metal.ScheduleShaderCompile(queue, func() {
+				started.Add(1)
+				<-finish
+				compiled.Add(1)
+			})
 		}
-		discard.cancelAndWait()
-		draw.run()
-		draw.run()
-		if calls != 1 {
-			t.Errorf("compile calls = %d, want 1", calls)
+		synctest.Wait()
+		if got := started.Load(); got != 2 {
+			t.Errorf("running compilations = %d, want 2", got)
+		}
+		close(finish)
+		synctest.Wait()
+		if got := compiled.Load(); got != count {
+			t.Errorf("compiled shaders = %d, want %d", got, count)
+		}
+
+		// The workers have exited. A new job must start one again.
+		metal.ScheduleShaderCompile(queue, func() { compiled.Add(1) })
+		synctest.Wait()
+		if got := compiled.Load(); got != count+1 {
+			t.Errorf("compiled shaders = %d, want %d", got, count+1)
 		}
 	})
 }
 
 func TestShaderCompilePending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		queue := make(chan *shaderCompileJob, 2)
+		queue := metal.NewShaderCompileQueue(0)
 		calls := 0
-		draw := scheduleShaderCompile(queue, func() { calls++ })
-		discard := scheduleShaderCompile(queue, func() { t.Error("compiled canceled shader") })
-		discard.cancelAndWait()
-		draw.run()
+		draw := metal.ScheduleShaderCompile(queue, func() { calls++ })
+		discard := metal.ScheduleShaderCompile(queue, func() { t.Error("compiled canceled shader") })
+		synctest.Wait()
+		if calls != 0 {
+			t.Fatal("compiled without a worker or a draw")
+		}
+		metal.CancelShaderCompileJobAndWait(discard)
+		metal.RunShaderCompileJob(draw)
+		metal.RunShaderCompileJob(draw)
 		if calls != 1 {
-			t.Fatal("first draw did not take over pending compilation")
+			t.Fatalf("compile calls = %d, want 1", calls)
 		}
 		// Workers reaching the stale entries must skip both.
-		(<-queue).tryRun()
-		(<-queue).tryRun()
+		metal.SetShaderCompileQueueMaxWorkers(queue, 1)
+		synctest.Wait()
 		if calls != 1 {
 			t.Errorf("compile calls = %d, want 1", calls)
 		}
@@ -61,26 +81,25 @@ func TestShaderCompilePending(t *testing.T) {
 
 func TestShaderCompileRunning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		queue := make(chan *shaderCompileJob, 1)
+		queue := metal.NewShaderCompileQueue(1)
 		started := make(chan struct{})
 		finish := make(chan struct{})
 		var result int
-		job := scheduleShaderCompile(queue, func() {
+		job := metal.ScheduleShaderCompile(queue, func() {
 			close(started)
 			<-finish
 			result = 42
 		})
-		go (<-queue).tryRun()
 		<-started
 
 		draw := make(chan int, 1)
 		dispose := make(chan int, 1)
 		go func() {
-			job.run()
+			metal.RunShaderCompileJob(job)
 			draw <- result
 		}()
 		go func() {
-			job.cancelAndWait()
+			metal.CancelShaderCompileJobAndWait(job)
 			dispose <- result
 		}()
 		synctest.Wait()

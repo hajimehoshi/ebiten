@@ -19,17 +19,17 @@ import (
 	"sync/atomic"
 )
 
-var shaderCompileQueue = sync.OnceValue(func() chan *shaderCompileJob {
-	jobs := make(chan *shaderCompileJob, 16)
-	for range 2 {
-		go func() {
-			for job := range jobs {
-				job.tryRun()
-			}
-		}()
-	}
-	return jobs
-})
+var theShaderCompileQueue = shaderCompileQueue{maxWorkers: 2}
+
+// shaderCompileQueue compiles shaders in the background in the order they were scheduled.
+// The pending list has no size limit, so scheduling never blocks and never leaves a shader out.
+type shaderCompileQueue struct {
+	maxWorkers int
+
+	mu      sync.Mutex
+	pending []*shaderCompileJob
+	workers int
+}
 
 type shaderCompileJob struct {
 	claimed atomic.Bool
@@ -37,13 +37,46 @@ type shaderCompileJob struct {
 	done    chan struct{}
 }
 
-func scheduleShaderCompile(queue chan<- *shaderCompileJob, compile func()) *shaderCompileJob {
+func (q *shaderCompileQueue) schedule(compile func()) *shaderCompileJob {
 	j := &shaderCompileJob{compile: compile, done: make(chan struct{})}
-	select {
-	case queue <- j:
-	default:
-		// A full queue leaves compilation to the first draw.
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.pending = append(q.pending, j)
+	q.startWorkers()
+	return j
+}
+
+// startWorkers must be called with q.mu locked.
+func (q *shaderCompileQueue) startWorkers() {
+	for range min(q.maxWorkers-q.workers, len(q.pending)) {
+		q.workers++
+		go q.drain()
 	}
+}
+
+// drain runs the pending jobs and returns when none is left.
+func (q *shaderCompileQueue) drain() {
+	for {
+		j := q.next()
+		if j == nil {
+			return
+		}
+		j.tryRun()
+	}
+}
+
+// next returns nil and retires the calling worker if there is no pending job.
+func (q *shaderCompileQueue) next() *shaderCompileJob {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.pending) == 0 {
+		q.pending = nil
+		q.workers--
+		return nil
+	}
+	j := q.pending[0]
+	q.pending[0] = nil
+	q.pending = q.pending[1:]
 	return j
 }
 

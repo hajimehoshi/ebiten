@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package metal
+package metal_test
 
 import (
 	"errors"
@@ -20,36 +20,34 @@ import (
 	"testing/synctest"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal"
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal/mtl"
 )
 
 func TestShaderDisposeDuringCompilation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := &Graphics{}
-		s := &Shader{id: 1, graphics: g}
-		g.addShader(s)
-		queue := make(chan *shaderCompileJob, 1)
+		queue := metal.NewShaderCompileQueue(1)
 		started := make(chan struct{})
 		finish := make(chan struct{})
 		want := errors.New("compile failed")
-		s.job = scheduleShaderCompile(queue, func() {
+		s := metal.NewShaderWithCompileFunc(queue, func() error {
 			close(started)
 			<-finish
-			s.shaderInitResult = shaderInitResult{err: want}
+			return want
 		})
-		go (<-queue).tryRun()
 		<-started
 		go s.Dispose()
 		synctest.Wait()
-		if g.shaders[s.id] != s {
+		if !metal.IsShaderRegistered(s) {
 			t.Error("shader removed before compilation finished")
 		}
 		close(finish)
 		synctest.Wait()
-		if g.shaders[s.id] != nil || s.err != want {
+		if metal.IsShaderRegistered(s) || metal.ShaderInitializationError(s) != want {
 			t.Error("disposal did not collect the running compilation")
 		}
 		s.Dispose()
-		if _, err := s.RenderPipelineState(nil, graphicsdriver.BlendCopy, false); err == nil || err == want {
+		if _, err := metal.ShaderRenderPipelineState(s, mtl.Device{}, graphicsdriver.BlendCopy, false); err == nil || err == want {
 			t.Errorf("pipeline creation after disposal returned %v", err)
 		}
 	})
@@ -57,14 +55,15 @@ func TestShaderDisposeDuringCompilation(t *testing.T) {
 
 func TestShaderDisposeBeforeCompilation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := &Graphics{}
-		s := &Shader{id: 1, graphics: g}
-		g.addShader(s)
-		queue := make(chan *shaderCompileJob, 1)
-		s.job = scheduleShaderCompile(queue, func() { t.Error("compiled disposed shader") })
+		queue := metal.NewShaderCompileQueue(0)
+		s := metal.NewShaderWithCompileFunc(queue, func() error {
+			t.Error("compiled disposed shader")
+			return nil
+		})
 		s.Dispose()
-		(<-queue).tryRun()
-		if g.shaders[s.id] != nil {
+		metal.SetShaderCompileQueueMaxWorkers(queue, 1)
+		synctest.Wait()
+		if metal.IsShaderRegistered(s) {
 			t.Error("disposed shader is still registered")
 		}
 	})
