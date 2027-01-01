@@ -1085,10 +1085,6 @@ func (u *UserInterface) Monitor() *Monitor {
 	return theMonitor
 }
 
-func (u *UserInterface) updateIconIfNeeded() error {
-	return nil
-}
-
 func IsScreenTransparentAvailable() bool {
 	return true
 }

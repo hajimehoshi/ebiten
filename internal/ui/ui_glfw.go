@@ -59,6 +59,13 @@ type glfwBackend struct {
 
 	window *glfw.Window
 
+	// The game thread tracks the last request, including any fallback to a standard cursor.
+	lastCustomCursorShape *CustomCursorShape
+	lastCustomCursorScale float64
+
+	// customCursor is accessed only on the main thread.
+	customCursor *glfw.Cursor
+
 	lastDeviceScaleFactor float64
 
 	// These caches are accessed only on the main thread.
@@ -523,24 +530,12 @@ func (u *glfwBackend) SetCursorMode(mode CursorMode) {
 			return
 		}
 		if mode == CursorModeVisible {
-			if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
+			if err := u.window.SetCursor(u.currentCursor()); err != nil {
 				u.setError(err)
 				return
 			}
 		}
 	}, args{u: u, mode: mode})
-}
-
-func (u *glfwBackend) applyCursorShape() {
-	thread.CallWithArg(u.mainThread, func(u *glfwBackend) {
-		if u.isTerminated() {
-			return
-		}
-		if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
-			u.setError(err)
-			return
-		}
-	}, u)
 }
 
 // createWindow creates a GLFW window.
@@ -613,7 +608,8 @@ func (u *glfwBackend) createWindow() error {
 	if err := u.window.SetInputMode(glfw.CursorMode, driverCursorModeToGLFWCursorMode(u.getInitCursorMode())); err != nil {
 		return err
 	}
-	if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
+
+	if err := u.window.SetCursor(u.currentCursor()); err != nil {
 		return err
 	}
 	if err := u.window.SetTitle(u.desktopWindow.title.Load()); err != nil {
@@ -1614,6 +1610,21 @@ func (u *glfwBackend) updateGame() error {
 	}
 
 	return nil
+}
+
+func (u *glfwBackend) updateWindowImagesIfNeeded(deviceScaleFactor float64) error {
+	if update := u.prepareCustomCursor(deviceScaleFactor); update != nil {
+		// Reading pixels from an *ebiten.Image can fail.
+		if err := u.error(); err != nil {
+			return err
+		}
+
+		if err := thread.CallWithArgAndResult(u.mainThread, (*cursorUpdate).apply, update); err != nil {
+			return err
+		}
+	}
+
+	return u.updateIconIfNeeded()
 }
 
 func (u *glfwBackend) updateIconIfNeeded() error {

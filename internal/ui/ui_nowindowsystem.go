@@ -258,7 +258,8 @@ func (b *noWindowSystemBackend) KeyName(key Key) string {
 	return ""
 }
 
-func (b *noWindowSystemBackend) updateIconIfNeeded() error {
+func (b *noWindowSystemBackend) updateWindowImagesIfNeeded(float64) error {
+	b.discardCustomCursor()
 	return nil
 }
 

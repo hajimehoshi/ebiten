@@ -1906,13 +1906,14 @@ func (w *Window) platformSetCursorMode(mode int) error {
 	return nil
 }
 
-func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
+func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, scale float64) error {
 	pool := cocoa.NSAutoreleasePool_new()
 	defer pool.Release()
 
 	b := img.Bounds()
 	w := b.Dx()
 	h := b.Dy()
+	logicalSize := cocoa.CGSize{Width: float64(w) / scale, Height: float64(h) / scale}
 
 	rep := objc.ID(class_NSBitmapImageRep).Send(sel_alloc).Send(sel_initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel,
 		uintptr(0),                   // planes (NULL = allocate)
@@ -1930,6 +1931,7 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 	if rep == 0 {
 		return fmt.Errorf("%w: failed to create NSBitmapImageRep", ErrPlatform)
 	}
+	rep.Send(sel_setSize, logicalSize)
 
 	// Copy pixel data into the bitmap row by row to honor the image's stride
 	// and non-zero origin.
@@ -1943,13 +1945,13 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 	}
 
 	native := objc.ID(class_NSImage).Send(sel_alloc).Send(sel_initWithSize,
-		cocoa.CGSize{Width: float64(w), Height: float64(h)})
+		logicalSize)
 	native.Send(sel_addRepresentation, rep)
 
 	cursor := objc.ID(class_NSCursor).Send(sel_alloc).Send(
 		sel_initWithImage_hotSpot,
 		native,
-		cocoa.NSPoint{X: float64(xhot), Y: float64(yhot)})
+		cocoa.NSPoint{X: float64(xhot) / scale, Y: float64(yhot) / scale})
 
 	native.Send(sel_release)
 	rep.Send(sel_release)

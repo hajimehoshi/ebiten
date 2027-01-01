@@ -423,10 +423,6 @@ func (u *UserInterface) ScheduleFrame() {
 	}
 }
 
-func (u *UserInterface) updateIconIfNeeded() error {
-	return nil
-}
-
 func IsScreenTransparentAvailable() bool {
 	return false
 }
