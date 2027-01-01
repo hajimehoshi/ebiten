@@ -138,6 +138,12 @@ func (u *glfwBackend) prepareCustomCursor(scale float64) *cursorUpdate {
 		return nil
 	}
 
+	// On Windows, WM_DPICHANGED can change the window scale without updating
+	// the cached monitor scale.
+	if s := u.windowContentScale.Load(); s != nil {
+		scale = float64(*s)
+	}
+
 	shape := u.customCursorShape.Load()
 	if shape == u.lastCustomCursorShape && (shape == nil || scale == u.lastCustomCursorScale) {
 		return nil

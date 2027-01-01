@@ -24,6 +24,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -58,6 +59,9 @@ type glfwBackend struct {
 	*UserInterface
 
 	window *glfw.Window
+
+	// The main thread receives scale changes while the game thread prepares the cursor.
+	windowContentScale atomic.Pointer[float32]
 
 	customCursorSupported bool
 
@@ -746,7 +750,11 @@ func (u *glfwBackend) registerWindowSizeCallback() error {
 // registerWindowContentScaleCallback must be called from the main thread.
 func (u *glfwBackend) registerWindowContentScaleCallback() error {
 	if u.contentScaleCallback == nil {
-		u.contentScaleCallback = func(_ *glfw.Window, _, _ float32) {
+		u.contentScaleCallback = func(_ *glfw.Window, xscale, _ float32) {
+			if xscale > 0 {
+				u.windowContentScale.Store(&xscale)
+			}
+
 			u.layoutSizeCache.invalidate()
 		}
 	}

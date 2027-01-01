@@ -120,6 +120,28 @@ func TestSelectCursorImage(t *testing.T) {
 	}
 }
 
+func TestCustomCursorWindowScaleChange(t *testing.T) {
+	t.Parallel()
+
+	u := &glfwBackend{UserInterface: &UserInterface{}, customCursorSupported: true}
+	u.SetCustomCursorShape(&CustomCursorShape{images: []image.Image{image.White}, baseSize: image.Pt(16, 16), hotspot: image.Pt(4, 4)})
+
+	if c := u.prepareCustomCursor(1); c == nil || c.img.Bounds().Size() != image.Pt(16, 16) || c.hotspot != image.Pt(4, 4) {
+		t.Fatal("expected a 16×16 cursor with hotspot (4, 4) at 1×")
+	}
+
+	// The monitor's cached scale stays at 1 even after WM_DPICHANGED.
+	u.windowContentScale.Store(new(float32(1.5)))
+
+	if c := u.prepareCustomCursor(1); c == nil || c.img.Bounds().Size() != image.Pt(24, 24) || c.hotspot != image.Pt(6, 6) {
+		t.Fatal("expected a 24×24 cursor with hotspot (6, 6) at 1.5×")
+	}
+
+	if u.prepareCustomCursor(1) != nil {
+		t.Fatal("unchanged shape and scale should not recreate the native cursor")
+	}
+}
+
 func TestCustomCursorRestoresLatestStandardShape(t *testing.T) {
 	old := glfwSystemCursors
 
