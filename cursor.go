@@ -158,6 +158,9 @@ func snapshotCursorImage(img image.Image) image.Image {
 // Changes take effect during a frame, after Update and before Draw.
 // If multiple changes are pending, only the last one is applied.
 //
+// If custom cursors are unsupported or the scaled cursor exceeds the
+// platform's size limit, the standard cursor shape is used.
+// The same applies if the platform rejects the cursor image for another reason.
 // SetCustomCursorShape does nothing on non-desktop platforms.
 //
 // SetCustomCursorShape is concurrent-safe.

@@ -19,6 +19,7 @@ package ui
 import (
 	"image"
 	"image/color"
+	"runtime"
 	"testing"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/glfw"
@@ -239,6 +240,32 @@ func TestCursorDownsamplingPreservesThinCrosshair(t *testing.T) {
 		img, _ := shape.imageForScale(1)
 		if img.NRGBAAt(16, 8).A == 0 || img.NRGBAAt(8, 16).A == 0 {
 			t.Errorf("downsampling lost a crosshair stroke at source center %d", center)
+		}
+	}
+}
+
+func TestCursorExceedsXcursorSizeAtHigherScale(t *testing.T) {
+	t.Parallel()
+
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		t.Skip("Xcursor is only used on X11")
+	}
+
+	for _, size := range []image.Point{image.Pt(16384, 1), image.Pt(1, 16384)} {
+		shape := &CustomCursorShape{images: []image.Image{image.White}, baseSize: size}
+		for _, scale := range []float64{1, 2, 1} {
+			img, _ := shape.imageForScale(scale)
+			if scale == 2 {
+				if img != nil {
+					t.Errorf("at 2×, got an oversized cursor for %v", size)
+				}
+
+				continue
+			}
+
+			if img == nil || img.Bounds().Size() != size {
+				t.Errorf("at 1×, expected cursor size %v", size)
+			}
 		}
 	}
 }

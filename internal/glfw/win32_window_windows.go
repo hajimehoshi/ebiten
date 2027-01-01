@@ -2553,11 +2553,13 @@ func platformGetKeyScancode(key Key) int {
 	return _glfw.platformWindow.scancodes[key]
 }
 
-func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, _ float64) error {
-	if microsoftgdk.IsXbox() {
-		return nil
-	}
+const MaxCursorSize = math.MaxInt32 // BITMAPV5HEADER dimensions are LONGs.
 
+func platformCustomCursorSupported() bool {
+	return !microsoftgdk.IsXbox()
+}
+
+func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, _ float64) error {
 	b := img.Bounds()
 	w := b.Dx()
 	h := b.Dy()
@@ -2571,6 +2573,9 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, _ float6
 	}
 
 	handle, err := createIcon(&Image{Width: w, Height: h, Pixels: pixels}, xhot, yhot, false)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return fmt.Errorf("%w: %w", ErrFormatUnavailable, err)
+	}
 	if err != nil {
 		return err
 	}

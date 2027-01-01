@@ -59,6 +59,8 @@ type glfwBackend struct {
 
 	window *glfw.Window
 
+	customCursorSupported bool
+
 	// The game thread tracks the last request, including any fallback to a standard cursor.
 	lastCustomCursorShape *CustomCursorShape
 	lastCustomCursorScale float64
@@ -967,6 +969,11 @@ func (u *glfwBackend) initOnMainThread(options *RunOptions) (err error) {
 			err = errors.Join(err, u.terminateGLFW())
 		}
 	}()
+
+	u.customCursorSupported, err = glfw.CustomCursorSupported()
+	if err != nil {
+		return err
+	}
 
 	// Center the window on the monitor if the position was not explicitly set.
 	if !options.WindowPositionSet {

@@ -1906,6 +1906,12 @@ func (w *Window) platformSetCursorMode(mode int) error {
 	return nil
 }
 
+const MaxCursorSize = math.MaxInt // NSBitmapImageRep dimensions are NSIntegers.
+
+func platformCustomCursorSupported() bool {
+	return true
+}
+
 func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, scale float64) error {
 	pool := cocoa.NSAutoreleasePool_new()
 	defer pool.Release()
@@ -1957,7 +1963,7 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, scale fl
 	rep.Send(sel_release)
 
 	if cursor == 0 {
-		return fmt.Errorf("%w: failed to create custom cursor", ErrPlatform)
+		return fmt.Errorf("%w: failed to create custom cursor", ErrFormatUnavailable)
 	}
 
 	c.platform.object = cursor

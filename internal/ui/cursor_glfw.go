@@ -18,6 +18,7 @@ package ui
 
 import (
 	"cmp"
+	"errors"
 	"image"
 	"math"
 	"slices"
@@ -60,10 +61,15 @@ func (s *CustomCursorShape) selectImage(target image.Point) int {
 }
 
 // imageForScale must be called on the game thread to read *ebiten.Image pixels.
+// It returns nil if the scaled dimensions exceed the platform's cursor limit.
 func (s *CustomCursorShape) imageForScale(scale float64) (*image.NRGBA, image.Point) {
 	scaled := func(n int) float64 { return math.Round(float64(n) * scale) }
 
 	w, h := scaled(s.baseSize.X), scaled(s.baseSize.Y)
+	if w > glfw.MaxCursorSize || h > glfw.MaxCursorSize {
+		return nil, image.Point{}
+	}
+
 	size := image.Pt(max(1, int(w)), max(1, int(h)))
 	// Rounding can put the hotspot just outside a downscaled image.
 	hotspot := image.Pt(min(size.X-1, int(scaled(s.hotspot.X))), min(size.Y-1, int(scaled(s.hotspot.Y))))
@@ -127,6 +133,11 @@ type cursorUpdate struct {
 // prepareCustomCursor runs on the game thread. A nil update means no change,
 // while an update with a nil image restores the standard cursor.
 func (u *glfwBackend) prepareCustomCursor(scale float64) *cursorUpdate {
+	if !u.customCursorSupported {
+		u.discardCustomCursor()
+		return nil
+	}
+
 	shape := u.customCursorShape.Load()
 	if shape == u.lastCustomCursorShape && (shape == nil || scale == u.lastCustomCursorScale) {
 		return nil
@@ -155,7 +166,7 @@ func (c *cursorUpdate) apply() error {
 		var err error
 
 		next, err = glfw.CreateCursor(c.img, c.hotspot.X, c.hotspot.Y, c.scale)
-		if err != nil {
+		if err != nil && !errors.Is(err, glfw.ErrFormatUnavailable) {
 			return err
 		}
 	}

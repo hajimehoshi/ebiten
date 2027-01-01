@@ -3270,6 +3270,12 @@ func platformGetKeyScancode(key Key) int {
 	return _glfw.platformWindow.scancodes[key]
 }
 
+const MaxCursorSize = 0x7fff // XCURSOR_IMAGE_MAX_SIZE
+
+func platformCustomCursorSupported() bool {
+	return _glfw.platformWindow.xcursor.handle != 0
+}
+
 func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, _ float64) error {
 	b := img.Bounds()
 	w := b.Dx()
@@ -3284,12 +3290,10 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, _ float6
 		copy(pixels[y*w*4:(y+1)*w*4], img.Pix[src:src+w*4])
 	}
 
-	c.platform.handle = createCursorX11(&Image{Width: w, Height: h, Pixels: pixels}, xhot, yhot)
-	if c.platform.handle == _None {
-		return fmt.Errorf("%w: x11: failed to create cursor", ErrPlatform)
-	}
+	handle, err := createCursorX11(&Image{Width: w, Height: h, Pixels: pixels}, xhot, yhot)
+	c.platform.handle = handle
 
-	return nil
+	return err
 }
 
 func (c *Cursor) platformCreateStandardCursor(shape StandardCursor) error {
