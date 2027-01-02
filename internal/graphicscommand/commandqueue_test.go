@@ -468,3 +468,23 @@ func TestKeepGeometryStorageForPeriodicHeavyFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseUniformStorageAfterBurst(t *testing.T) {
+	var manager graphicscommand.CommandQueueManagerForTesting
+	var driver frameDriver
+	defer graphicscommand.SetRenderThreadForTesting(thread.NewNoopThread())()
+	for frame := range 300 {
+		words := 64
+		if frame == 10 {
+			words = 1 << 18
+		}
+		manager.AllocUniformsForTesting(words)
+		if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModePresent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const limit = 256 * 1024 / 4
+	if got := manager.RetainedUniformsForTesting(); got > limit {
+		t.Errorf("retained uniform words = %d, want at most %d", got, limit)
+	}
+}

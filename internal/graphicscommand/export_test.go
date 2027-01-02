@@ -44,11 +44,11 @@ func (q *commandQueue) AddFinalizerForTesting(f func()) {
 }
 
 func (q *commandQueue) AllocUniformsForTesting(n int) {
-	q.uint32sBuffer.alloc(n)
+	q.uniforms.alloc(n)
 }
 
 func (q *commandQueue) PendingResourcesForTesting() (uniforms, finalizers int) {
-	return len(q.uint32sBuffer.buf), len(q.finalizers)
+	return len(q.uniforms.data), len(q.finalizers)
 }
 
 type CommandForTesting = command
@@ -79,4 +79,20 @@ func (c *commandQueueManager) RetainedGeometryForTesting() (vertices, indices in
 		indices += cap(q.indices.data)
 	}
 	return vertices, indices
+}
+
+func (c *commandQueueManager) AllocUniformsForTesting(n int) {
+	if c.current == nil {
+		c.current = c.pool.get()
+	}
+	c.current.AllocUniformsForTesting(n)
+}
+
+// RetainedUniformsForTesting returns the number of the uniform words that the queues can hold without growing.
+func (c *commandQueueManager) RetainedUniformsForTesting() int {
+	var n int
+	for _, q := range append([]*commandQueue{c.current}, c.pool.cache...) {
+		n += cap(q.uniforms.data)
+	}
+	return n
 }

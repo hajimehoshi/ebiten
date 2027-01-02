@@ -108,13 +108,15 @@ type commandQueue struct {
 	commands []command
 
 	// vertices owns the queued vertex data. Commands retain only float counts.
-	vertices geometryBuffer[float32]
-	indices  geometryBuffer[uint32]
+	vertices reusableBuffer[float32]
+	indices  reusableBuffer[uint32]
+
+	// uniforms owns the uniform blocks that the queued commands refer to.
+	uniforms reusableBuffer[uint32]
 
 	tmpNumVertexFloats int
 
-	uint32sBuffer uint32sBuffer
-	finalizers    []func()
+	finalizers []func()
 }
 
 // addFinalizer adds a finalizer function to this queue.
@@ -124,10 +126,9 @@ func (q *commandQueue) addFinalizer(f func()) {
 }
 
 func (q *commandQueue) appendIndices(indices []uint32, offset uint32) {
-	n := len(q.indices.data)
-	q.indices.data = append(q.indices.data, indices...)
-	for i := n; i < len(q.indices.data); i++ {
-		q.indices.data[i] += offset
+	dst := q.indices.alloc(len(indices))
+	for i, idx := range indices {
+		dst[i] = idx + offset
 	}
 }
 
@@ -150,7 +151,7 @@ func (q *commandQueue) EnqueueDrawTrianglesCommand(dst *Image, srcs [graphics.Sh
 
 	// Assume that all the image sizes are same.
 	// Assume that the images are packed from the front in the slice srcs.
-	q.vertices.data = append(q.vertices.data, vertices...)
+	copy(q.vertices.alloc(len(vertices)), vertices)
 	q.appendIndices(indices, uint32(q.tmpNumVertexFloats/graphics.VertexFloatCount))
 	q.tmpNumVertexFloats += len(vertices)
 
@@ -168,7 +169,7 @@ func (q *commandQueue) EnqueueDrawTrianglesCommand(dst *Image, srcs [graphics.Sh
 			if last.CanMergeWithDrawTrianglesCommand(dst, srcs, blend, shader, uniforms) {
 				// The preceding command already holds identical uniforms. Give back
 				// the block just allocated, which is at the end of the buffer.
-				q.uint32sBuffer.buf = q.uint32sBuffer.buf[:len(q.uint32sBuffer.buf)-len(uniforms)]
+				q.uniforms.data = q.uniforms.data[:len(q.uniforms.data)-len(uniforms)]
 				last.vertexFloatCount += len(vertices)
 				if last.dstRegions[len(last.dstRegions)-1].Region == dstRegion {
 					last.dstRegions[len(last.dstRegions)-1].IndexCount += len(indices)
@@ -328,8 +329,8 @@ func (q *commandQueue) flush(graphicsDriver graphicsdriver.Graphics, mode graphi
 		q.commands = q.commands[:0]
 		q.vertices.reset()
 		q.indices.reset()
+		q.uniforms.reset()
 		q.tmpNumVertexFloats = 0
-		q.uint32sBuffer.reset()
 
 		if mode != graphicsdriver.FlushModeIntermediate {
 			q.finalizers = runFinalizers(q.finalizers)
@@ -418,7 +419,7 @@ func imageRectangleToRectangleF32(r image.Rectangle) rectangleF32 {
 
 func (q *commandQueue) prependPreservedUniforms(uniforms []uint32, shader *Shader, dst *Image, srcs [graphics.ShaderSrcImageCount]*Image, dstRegion image.Rectangle, srcRegions [graphics.ShaderSrcImageCount]image.Rectangle) []uint32 {
 	origUniforms := uniforms
-	uniforms = q.uint32sBuffer.alloc(len(origUniforms) + graphics.PreservedUniformDwordCount)
+	uniforms = q.uniforms.alloc(len(origUniforms) + graphics.PreservedUniformDwordCount)
 	copy(uniforms[graphics.PreservedUniformDwordCount:], origUniforms)
 	return prependPreservedUniforms(uniforms, shader, dst, srcs, dstRegion, srcRegions)
 }
@@ -547,7 +548,7 @@ func (c *commandQueuePool) get() *commandQueue {
 	return q
 }
 
-// put adds a flushed queue to the pool and releases the geometry storage that the pooled queues no longer need.
+// put adds a flushed queue to the pool and releases the storage that the pooled queues no longer need.
 func (c *commandQueuePool) put(queue *commandQueue) {
 	c.m.Lock()
 	defer c.m.Unlock()
@@ -556,19 +557,20 @@ func (c *commandQueuePool) put(queue *commandQueue) {
 	for _, q := range c.cache {
 		q.vertices.releaseIfIdle(c.frame)
 		q.indices.releaseIfIdle(c.frame)
+		q.uniforms.releaseIfIdle(c.frame)
 	}
 }
 
 // reuseVertexBuffer exchanges vertices for the smallest sufficient buffer in the pool if vertices cannot hold the
 // additional floats without growing.
-func (c *commandQueuePool) reuseVertexBuffer(vertices *geometryBuffer[float32], additional int) {
+func (c *commandQueuePool) reuseVertexBuffer(vertices *reusableBuffer[float32], additional int) {
 	required := len(vertices.data) + additional
 	if required <= cap(vertices.data) {
 		return
 	}
 	c.m.Lock()
 	defer c.m.Unlock()
-	var candidate *geometryBuffer[float32]
+	var candidate *reusableBuffer[float32]
 	for _, q := range c.cache {
 		if cap(q.vertices.data) < required {
 			continue
@@ -695,8 +697,8 @@ func (c *commandQueueManager) flush(graphicsDriver graphicsdriver.Graphics, mode
 	return nil
 }
 
-// geometryBuffer is a reusable buffer for vertices or indices.
-type geometryBuffer[T float32 | uint32] struct {
+// reusableBuffer is a buffer for vertices, indices, or uniforms whose storage is reused after a flush.
+type reusableBuffer[T float32 | uint32] struct {
 	data []T
 
 	// active indicates that a flush has used a good part of the storage since the last releaseIfIdle call.
@@ -706,8 +708,25 @@ type geometryBuffer[T float32 | uint32] struct {
 	lastActiveFrame int
 }
 
+// alloc extends the buffer by n elements and returns them without clearing them.
+// The returned slice stays valid until the buffer is reset, even if the buffer grows.
+func (b *reusableBuffer[T]) alloc(n int) []T {
+	l := len(b.data)
+	if cap(b.data)-l < n {
+		// maxExtra is 1 MiB in elements.
+		const maxExtra = 1024 * 1024 / 4
+
+		// The default growth of a slice is small except for short slices, and copies the data many times.
+		// Request as much as the current capacity, but limit it so that a large buffer doesn't waste much memory.
+		// Beyond the limit, this relies on slices.Grow extending the capacity in proportion to its size, as append does.
+		b.data = slices.Grow(b.data, max(n, min(cap(b.data), maxExtra)))
+	}
+	b.data = b.data[:l+n]
+	return b.data[l:]
+}
+
 // reset empties the buffer after a flush and keeps the storage.
-func (b *geometryBuffer[T]) reset() {
+func (b *reusableBuffer[T]) reset() {
 	if len(b.data) >= cap(b.data)/8 {
 		b.active = true
 	}
@@ -716,7 +735,7 @@ func (b *geometryBuffer[T]) reset() {
 
 // releaseIfIdle releases the storage if it is large and has been mostly unused for a while.
 // The buffer must be empty.
-func (b *geometryBuffer[T]) releaseIfIdle(frame int) {
+func (b *reusableBuffer[T]) releaseIfIdle(frame int) {
 	const (
 		// minReleasableCap is 256 KiB in elements.
 		minReleasableCap = 256 * 1024 / 4
@@ -730,33 +749,6 @@ func (b *geometryBuffer[T]) releaseIfIdle(frame int) {
 		return
 	}
 	if cap(b.data) > minReleasableCap && frame-b.lastActiveFrame > maxIdleFrames {
-		*b = geometryBuffer[T]{}
+		*b = reusableBuffer[T]{}
 	}
-}
-
-// uint32sBuffer is a reusable buffer to allocate []uint32.
-type uint32sBuffer struct {
-	buf []uint32
-}
-
-func roundUpPower2(x int) int {
-	p2 := 1
-	for p2 < x {
-		p2 *= 2
-	}
-	return p2
-}
-
-func (b *uint32sBuffer) alloc(n int) []uint32 {
-	buf := b.buf
-	if len(buf)+n > cap(buf) {
-		buf = make([]uint32, 0, max(roundUpPower2(len(buf)+n), 16))
-	}
-	s := buf[len(buf) : len(buf)+n]
-	b.buf = buf[:len(buf)+n]
-	return s
-}
-
-func (b *uint32sBuffer) reset() {
-	b.buf = b.buf[:0]
 }
