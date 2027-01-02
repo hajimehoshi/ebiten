@@ -783,6 +783,16 @@ func TestGlyphAdvance(t *testing.T) {
 			text: "Hello",
 		},
 		{
+			name: "GoTextFace/horizontal/multiple scripts",
+			face: gtLTR,
+			text: "Hello, 世界",
+		},
+		{
+			name: "GoTextFace/horizontal/bidi",
+			face: gtLTR,
+			text: "abc אבג def",
+		},
+		{
 			name:     "GoTextFace/vertical",
 			face:     gtVertical,
 			text:     "あいうえお",

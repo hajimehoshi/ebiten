@@ -67,6 +67,9 @@ type goTextGlyph struct {
 type goTextOutputCacheValue struct {
 	outputs []shaping.Output
 
+	// totalAdvance is the sum of the advances of outputs.
+	totalAdvance fixed.Int26_6
+
 	// advances is lazily built by ensureAdvances from outputs. The text
 	// used to derive advances is implied by the cache key, so it is passed
 	// in to ensureAdvances rather than retained on the value.
@@ -87,6 +90,16 @@ func (v *goTextOutputCacheValue) ensureAdvances(text string) []fixed.Int26_6 {
 		v.advances = buildAdvances(v.outputs, text)
 	})
 	return v.advances
+}
+
+// advanceAt returns the advance from the start of text to index.
+// The result is the total advance if index is at or past the end of text.
+func (v *goTextOutputCacheValue) advanceAt(text string, index int) fixed.Int26_6 {
+	// The total advance is already known. Do not build the per-byte table for it.
+	if index >= len(text) {
+		return v.totalAdvance
+	}
+	return v.ensureAdvances(text)[index]
 }
 
 // ensureGlyphs returns per-glyph data, building it on first access.
@@ -664,17 +677,12 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 
 	chunks := g.chunks(text, face)
 	if len(chunks) == 1 {
-		// Single-chunk path: index into the chunk's advance slice
-		// directly. The chunk may end before len(text) when a line
-		// break trimmed the first line shorter than the input.
+		// Single-chunk path: query the chunk directly. The chunk may
+		// end before len(text) when a line break trimmed the first
+		// line shorter than the input.
 		ch := chunks[0]
 		chunkText := text[ch.Start:ch.End]
-		a := g.outputCacheValue(chunkText, face).ensureAdvances(chunkText)
-		local := indexInBytes - ch.Start
-		if local >= len(a) {
-			return a[len(a)-1]
-		}
-		return a[local]
+		return g.outputCacheValue(chunkText, face).advanceAt(chunkText, indexInBytes-ch.Start)
 	}
 
 	// Stack arrays rather than reusable struct fields: this path
@@ -695,15 +703,11 @@ func (g *GoTextFaceSource) advanceAt(text string, face *GoTextFace, indexInBytes
 	for _, li := range order {
 		ch := chunks[li]
 		chunkText := text[ch.Start:ch.End]
-		chunkAdv := g.outputCacheValue(chunkText, face).ensureAdvances(chunkText)
+		v := g.outputCacheValue(chunkText, face)
 		if li == targetLogical {
-			local := max(indexInBytes-ch.Start, 0)
-			if local >= len(chunkAdv) {
-				local = len(chunkAdv) - 1
-			}
-			return x + chunkAdv[local]
+			return x + v.advanceAt(chunkText, max(indexInBytes-ch.Start, 0))
 		}
-		x += chunkAdv[len(chunkAdv)-1]
+		x += v.totalAdvance
 	}
 	// indexInBytes is past every chunk: return the total visual width.
 	return x
@@ -757,8 +761,14 @@ func (g *GoTextFaceSource) outputCacheValue(text string, face *GoTextFace) *goTe
 	return g.outputCache.getOrCreate(key, func() (*goTextOutputCacheValue, bool) {
 		g.shapeMu.Lock()
 		defer g.shapeMu.Unlock()
+		outputs := g.buildOutputs(text, face)
+		var totalAdvance fixed.Int26_6
+		for i := range outputs {
+			totalAdvance += outputs[i].Advance
+		}
 		return &goTextOutputCacheValue{
-			outputs: g.buildOutputs(text, face),
+			outputs:      outputs,
+			totalAdvance: totalAdvance,
 		}, true
 	})
 }
