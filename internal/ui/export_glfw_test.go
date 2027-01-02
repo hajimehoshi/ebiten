@@ -94,3 +94,36 @@ func (s *WindowSettingForTest[T]) ApplyForTest(f func(T) error) error {
 func (s *WindowSettingForTest[T]) ObserveForTest(value T) {
 	s.observe(value)
 }
+
+func (s *CustomCursorShape) ImageForScaleForTest(scale float64) (*image.NRGBA, image.Point) {
+	return s.imageForScale(scale)
+}
+
+// CustomCursorUpdater determines the native cursor updates without a window.
+type CustomCursorUpdater struct {
+	b glfwBackend
+}
+
+func NewCustomCursorUpdater(shape *CustomCursorShape) *CustomCursorUpdater {
+	u := &CustomCursorUpdater{
+		b: glfwBackend{
+			UserInterface:         &UserInterface{},
+			customCursorSupported: true,
+		},
+	}
+	u.b.SetCustomCursorShape(shape)
+	return u
+}
+
+func (u *CustomCursorUpdater) SetWindowContentScale(scale float32) {
+	u.b.windowContentScale.Store(&scale)
+}
+
+// Update returns false if the native cursor does not have to be updated.
+func (u *CustomCursorUpdater) Update(monitorScale float64) (*image.NRGBA, image.Point, bool) {
+	c := u.b.prepareCustomCursor(monitorScale)
+	if c == nil {
+		return nil, image.Point{}, false
+	}
+	return c.img, c.hotspot, true
+}

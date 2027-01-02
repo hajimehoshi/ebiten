@@ -27,6 +27,7 @@ func WheelScrollAmount(notches float64, setting uint32) (float64, ScrollUnit) {
 }
 
 var SetFocusForTesting = _SetFocus
+var WriteIconPixels = writeIconPixels
 
 type DirectManipulationGesture struct {
 	g directManipulationGesture
