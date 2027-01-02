@@ -108,8 +108,8 @@ type commandQueue struct {
 	commands []command
 
 	// vertices owns the queued vertex data. Commands retain only float counts.
-	vertices []float32
-	indices  []uint32
+	vertices geometryBuffer[float32]
+	indices  geometryBuffer[uint32]
 
 	tmpNumVertexFloats int
 
@@ -124,10 +124,10 @@ func (q *commandQueue) addFinalizer(f func()) {
 }
 
 func (q *commandQueue) appendIndices(indices []uint32, offset uint32) {
-	n := len(q.indices)
-	q.indices = append(q.indices, indices...)
-	for i := n; i < len(q.indices); i++ {
-		q.indices[i] += offset
+	n := len(q.indices.data)
+	q.indices.data = append(q.indices.data, indices...)
+	for i := n; i < len(q.indices.data); i++ {
+		q.indices.data[i] += offset
 	}
 }
 
@@ -150,7 +150,7 @@ func (q *commandQueue) EnqueueDrawTrianglesCommand(dst *Image, srcs [graphics.Sh
 
 	// Assume that all the image sizes are same.
 	// Assume that the images are packed from the front in the slice srcs.
-	q.vertices = append(q.vertices, vertices...)
+	q.vertices.data = append(q.vertices.data, vertices...)
 	q.appendIndices(indices, uint32(q.tmpNumVertexFloats/graphics.VertexFloatCount))
 	q.tmpNumVertexFloats += len(vertices)
 
@@ -292,8 +292,8 @@ func (q *commandQueue) flush(graphicsDriver graphicsdriver.Graphics, mode graphi
 		return nil
 	}
 
-	es := q.indices
-	vs := q.vertices
+	es := q.indices.data
+	vs := q.vertices.data
 	logger.FrameLogf("Graphics commands:\n")
 
 	var begun bool
@@ -326,8 +326,8 @@ func (q *commandQueue) flush(graphicsDriver graphicsdriver.Graphics, mode graphi
 			q.commands[i] = nil
 		}
 		q.commands = q.commands[:0]
-		q.vertices = q.vertices[:0]
-		q.indices = q.indices[:0]
+		q.vertices.reset()
+		q.indices.reset()
 		q.tmpNumVertexFloats = 0
 		q.uint32sBuffer.reset()
 
@@ -526,7 +526,11 @@ var _ [0]struct{} = [graphics.PreservedUniformDwordCount - 46]struct{}{}
 
 type commandQueuePool struct {
 	cache []*commandQueue
-	m     sync.Mutex
+
+	// frame is the number of frames that have ended.
+	frame int
+
+	m sync.Mutex
 }
 
 func (c *commandQueuePool) get() *commandQueue {
@@ -543,36 +547,48 @@ func (c *commandQueuePool) get() *commandQueue {
 	return q
 }
 
+// put adds a flushed queue to the pool and releases the geometry storage that the pooled queues no longer need.
 func (c *commandQueuePool) put(queue *commandQueue) {
 	c.m.Lock()
 	defer c.m.Unlock()
 
 	c.cache = append(c.cache, queue)
+	for _, q := range c.cache {
+		q.vertices.releaseIfIdle(c.frame)
+		q.indices.releaseIfIdle(c.frame)
+	}
 }
 
-func (c *commandQueuePool) reuseVertexBuffer(vertices []float32, additional int) []float32 {
-	required := len(vertices) + additional
-	if required <= cap(vertices) {
-		return vertices
+// reuseVertexBuffer exchanges vertices for the smallest sufficient buffer in the pool if vertices cannot hold the
+// additional floats without growing.
+func (c *commandQueuePool) reuseVertexBuffer(vertices *geometryBuffer[float32], additional int) {
+	required := len(vertices.data) + additional
+	if required <= cap(vertices.data) {
+		return
 	}
 	c.m.Lock()
 	defer c.m.Unlock()
-	var candidate *commandQueue
+	var candidate *geometryBuffer[float32]
 	for _, q := range c.cache {
-		if cap(q.vertices) < required {
+		if cap(q.vertices.data) < required {
 			continue
 		}
-		if candidate == nil || cap(q.vertices) < cap(candidate.vertices) {
-			candidate = q
+		if candidate == nil || cap(q.vertices.data) < cap(candidate.data) {
+			candidate = &q.vertices
 		}
 	}
-	if candidate != nil {
-		buffer := candidate.vertices[:len(vertices)]
-		copy(buffer, vertices)
-		candidate.vertices = vertices[:0]
-		return buffer
+	if candidate == nil {
+		return
 	}
-	return vertices
+	candidate.data = append(candidate.data[:0], vertices.data...)
+	*vertices, *candidate = *candidate, *vertices
+	candidate.data = candidate.data[:0]
+}
+
+func (c *commandQueuePool) endFrame() {
+	c.m.Lock()
+	defer c.m.Unlock()
+	c.frame++
 }
 
 type commandQueueManager struct {
@@ -637,6 +653,7 @@ func (c *commandQueueManager) finishCommandQueueFlush(queue *commandQueue, mode 
 	// End has submitted the frame's commands.
 	c.pendingFinalizers = runFinalizers(c.pendingFinalizers)
 	c.pool.put(queue)
+	c.pool.endFrame()
 	graphics.EndFrame()
 }
 
@@ -644,7 +661,7 @@ func (c *commandQueueManager) enqueueDrawTrianglesCommand(dst *Image, srcs [grap
 	if c.current == nil {
 		c.current = c.pool.get()
 	}
-	c.current.vertices = c.pool.reuseVertexBuffer(c.current.vertices, len(vertices))
+	c.pool.reuseVertexBuffer(&c.current.vertices, len(vertices))
 	c.current.EnqueueDrawTrianglesCommand(dst, srcs, vertices, indices, blend, dstRegion, srcRegions, shader, uniforms)
 }
 
@@ -676,6 +693,45 @@ func (c *commandQueueManager) flush(graphicsDriver graphicsdriver.Graphics, mode
 		return err
 	}
 	return nil
+}
+
+// geometryBuffer is a reusable buffer for vertices or indices.
+type geometryBuffer[T float32 | uint32] struct {
+	data []T
+
+	// active indicates that a flush has used a good part of the storage since the last releaseIfIdle call.
+	active bool
+
+	// lastActiveFrame is the last frame in which a flush used a good part of the storage.
+	lastActiveFrame int
+}
+
+// reset empties the buffer after a flush and keeps the storage.
+func (b *geometryBuffer[T]) reset() {
+	if len(b.data) >= cap(b.data)/8 {
+		b.active = true
+	}
+	b.data = b.data[:0]
+}
+
+// releaseIfIdle releases the storage if it is large and has been mostly unused for a while.
+// The buffer must be empty.
+func (b *geometryBuffer[T]) releaseIfIdle(frame int) {
+	const (
+		// minReleasableCap is 256 KiB in elements.
+		minReleasableCap = 256 * 1024 / 4
+
+		// maxIdleFrames matches the number of frames that package graphics keeps an unused byte slice for.
+		maxIdleFrames = 60
+	)
+	if b.active {
+		b.active = false
+		b.lastActiveFrame = frame
+		return
+	}
+	if cap(b.data) > minReleasableCap && frame-b.lastActiveFrame > maxIdleFrames {
+		*b = geometryBuffer[T]{}
+	}
 }
 
 // uint32sBuffer is a reusable buffer to allocate []uint32.

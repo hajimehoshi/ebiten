@@ -75,8 +75,8 @@ var EnqueueDrawTrianglesForTesting = (*commandQueueManager).enqueueDrawTriangles
 // without growing.
 func (c *commandQueueManager) RetainedGeometryForTesting() (vertices, indices int) {
 	for _, q := range append([]*commandQueue{c.current}, c.pool.cache...) {
-		vertices += cap(q.vertices)
-		indices += cap(q.indices)
+		vertices += cap(q.vertices.data)
+		indices += cap(q.indices.data)
 	}
 	return vertices, indices
 }

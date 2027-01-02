@@ -401,3 +401,70 @@ func TestMixedDrawSizesShareVertexStorage(t *testing.T) {
 		t.Errorf("retained vertex floats = %d, want at most %d", vertices, limit)
 	}
 }
+
+func TestReleaseGeometryStorageAfterBurst(t *testing.T) {
+	for _, intermediate := range []int{0, 1} {
+		t.Run(fmt.Sprintf("intermediate=%d", intermediate), func(t *testing.T) {
+			var manager graphicscommand.CommandQueueManagerForTesting
+			var driver drawDriver
+			heavy := newDrawer(t, &manager, 60000)
+			light := newDrawer(t, &manager, 3)
+			defer graphicscommand.SetRenderThreadForTesting(thread.NewNoopThread())()
+			for frame := range 300 {
+				if frame == 10 {
+					for range 4 {
+						heavy()
+					}
+				}
+				for range intermediate {
+					light()
+					if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModeIntermediate); err != nil {
+						t.Fatal(err)
+					}
+				}
+				light()
+				if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModePresent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const limit = 256 * 1024 / 4
+			vertices, indices := manager.RetainedGeometryForTesting()
+			if vertices > limit {
+				t.Errorf("retained vertex floats = %d, want at most %d", vertices, limit)
+			}
+			if indices > limit {
+				t.Errorf("retained indices = %d, want at most %d", indices, limit)
+			}
+		})
+	}
+}
+
+func TestKeepGeometryStorageForPeriodicHeavyFrames(t *testing.T) {
+	var manager graphicscommand.CommandQueueManagerForTesting
+	var driver drawDriver
+	const vertexCount = 4 * 60000
+	heavy := newDrawer(t, &manager, vertexCount/4)
+	light := newDrawer(t, &manager, 3)
+	defer graphicscommand.SetRenderThreadForTesting(thread.NewNoopThread())()
+	for frame := range 300 {
+		if frame%30 == 0 {
+			for range 4 {
+				heavy()
+			}
+		}
+		for range 16 {
+			light()
+			if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModeIntermediate); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModePresent); err != nil {
+			t.Fatal(err)
+		}
+		vertices, indices := manager.RetainedGeometryForTesting()
+		if vertices < vertexCount*graphics.VertexFloatCount || indices < vertexCount {
+			t.Errorf("frame %d: retained vertex floats = %d, indices = %d; want at least %d, %d", frame, vertices, indices, vertexCount*graphics.VertexFloatCount, vertexCount)
+			break
+		}
+	}
+}
