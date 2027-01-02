@@ -37,7 +37,6 @@ type Game struct {
 	gridColors   map[image.Rectangle]color.Color
 	cursor       ebiten.CursorShapeType
 	customCursor *ebiten.CustomCursorShape
-	usesCustom   bool
 }
 
 func (g *Game) Update() error {
@@ -56,8 +55,7 @@ func (g *Game) Update() error {
 		g.cursor = cursor
 	}
 
-	g.usesCustom = pt.In(customCursorRect)
-	if g.usesCustom {
+	if pt.In(customCursorRect) {
 		ebiten.SetCustomCursorShape(g.customCursor)
 	} else {
 		ebiten.SetCustomCursorShape(nil)
@@ -82,7 +80,7 @@ func (g *Game) Draw(screen *ebiten.Image) {
 		vector.FillRect(screen, float32(r.Min.X), float32(r.Min.Y), float32(r.Dx()), float32(r.Dy()), c, false)
 	}
 
-	if g.usesCustom {
+	if image.Pt(ebiten.CursorPosition()).In(customCursorRect) {
 		ebitenutil.DebugPrint(screen, "CursorShape: Custom (desktops only)")
 		return
 	}
