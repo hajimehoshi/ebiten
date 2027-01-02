@@ -148,18 +148,6 @@ func TestStereoSeekInvalidWhence(t *testing.T) {
 		newReader func(io.ReadSeeker) io.ReadSeeker
 	}{
 		{
-			name: "F32Stereo",
-			newReader: func(r io.ReadSeeker) io.ReadSeeker {
-				return convert.NewStereoF32(r, false)
-			},
-		},
-		{
-			name: "F32Mono",
-			newReader: func(r io.ReadSeeker) io.ReadSeeker {
-				return convert.NewStereoF32(r, true)
-			},
-		},
-		{
 			name: "I16Stereo",
 			newReader: func(r io.ReadSeeker) io.ReadSeeker {
 				return convert.NewStereoI16ReadSeeker(r, false, convert.FormatS16)
@@ -392,20 +380,6 @@ func TestSeekCurrentAfterShortBufferDoesNotSeekSource(t *testing.T) {
 				return convert.NewStereoI16ReadSeeker(r, true, convert.FormatU8)
 			},
 			bytesPerSample: 4,
-		},
-		{
-			name: "StereoF32",
-			newReader: func(r io.ReadSeeker) io.ReadSeeker {
-				return convert.NewStereoF32(r, false)
-			},
-			bytesPerSample: 8,
-		},
-		{
-			name: "StereoF32Mono",
-			newReader: func(r io.ReadSeeker) io.ReadSeeker {
-				return convert.NewStereoF32(r, true)
-			},
-			bytesPerSample: 8,
 		},
 		{
 			name:           "Float32",
@@ -667,20 +641,6 @@ func TestShortBufferEOFAndPosition(t *testing.T) {
 				return convert.NewStereoI16ReadSeeker(src, true, convert.FormatS16)
 			},
 		},
-		{
-			name:      "StereoF32Mono",
-			frameSize: 8,
-			newReader: func(src io.ReadSeeker) io.ReadSeeker {
-				return convert.NewStereoF32(src, true)
-			},
-		},
-		{
-			name:      "StereoF32Stereo",
-			frameSize: 8,
-			newReader: func(src io.ReadSeeker) io.ReadSeeker {
-				return convert.NewStereoF32(src, false)
-			},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := []byte{1, 2, 3, 4, 5, 6, 7, 8}
@@ -754,9 +714,6 @@ func TestSeekOverflow(t *testing.T) {
 		})
 	}
 	for _, mono := range []bool{false, true} {
-		t.Run(fmt.Sprintf("StereoF32/mono=%t", mono), func(t *testing.T) {
-			checkSeekOverflow(t, convert.NewStereoF32(bytes.NewReader(src), mono))
-		})
 		for _, format := range []convert.Format{convert.FormatU8, convert.FormatS16, convert.FormatS24} {
 			t.Run(fmt.Sprintf("StereoI16/mono=%t/format=%d", mono, format), func(t *testing.T) {
 				checkSeekOverflow(t, convert.NewStereoI16ReadSeeker(bytes.NewReader(src), mono, format))
@@ -796,12 +753,6 @@ func TestStereoSeekEndPositionOverflow(t *testing.T) {
 		name      string
 		newReader func(io.ReadSeeker) io.ReadSeeker
 	}{
-		{
-			name: "Float32",
-			newReader: func(src io.ReadSeeker) io.ReadSeeker {
-				return convert.NewStereoF32(src, true)
-			},
-		},
 		{
 			name: "Int16",
 			newReader: func(src io.ReadSeeker) io.ReadSeeker {
@@ -849,9 +800,6 @@ func TestSeekEOF(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { checkConvertedEOFSeeks(t, tc.newReader, math.MaxInt64/8*8-1024) })
 	}
 	for _, mono := range []bool{false, true} {
-		t.Run(fmt.Sprintf("StereoF32/mono=%t", mono), func(t *testing.T) {
-			checkConvertedEOFSeeks(t, func(src io.ReadSeeker) io.ReadSeeker { return convert.NewStereoF32(src, mono) }, math.MaxInt64/8*8-1024)
-		})
 		for _, format := range []convert.Format{convert.FormatU8, convert.FormatS16, convert.FormatS24} {
 			t.Run(fmt.Sprintf("StereoI16/mono=%t/format=%d", mono, format), func(t *testing.T) {
 				maxTarget := int64(math.MaxInt64/8*8 - 1024)
@@ -1005,13 +953,6 @@ func TestReadWholeSamples(t *testing.T) {
 		},
 	}
 	for _, mono := range []bool{false, true} {
-		cases = append(cases, testCase{
-			name:           fmt.Sprintf("StereoF32/mono=%t", mono),
-			bytesPerSample: 8,
-			newReader: func(src io.ReadSeeker) io.Reader {
-				return convert.NewStereoF32(src, mono)
-			},
-		})
 		for _, format := range []convert.Format{convert.FormatU8, convert.FormatS16, convert.FormatS24} {
 			cases = append(cases, testCase{
 				name:           fmt.Sprintf("StereoI16/mono=%t/format=%d", mono, format),

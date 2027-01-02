@@ -4,10 +4,8 @@ github.com/ebitengine/gomobile v0.0.0-20260820040257-d11f821a26a6 h1:Tnc3Ytzxhgs
 github.com/ebitengine/gomobile v0.0.0-20260820040257-d11f821a26a6/go.mod h1:gwnFEwdzWZpNehgwkeK4756Ez58f58bXz6bgEAq+xqk=
 github.com/ebitengine/hideconsole v1.0.0 h1:5J4U0kXF+pv/DhiXt5/lTz0eO5ogJ1iXb8Yj1yReDqE=
 github.com/ebitengine/hideconsole v1.0.0/go.mod h1:hTTBTvVYWKBuxPr7peweneWdkUwEuHuB3C1R/ielR1A=
-github.com/ebitengine/media v0.0.0-20270102125233-fc0119d44b29 h1:lJOkJUrm9FD45hCusnm1TJMqDiIq7SEm+iCnfdVLgQw=
-github.com/ebitengine/media v0.0.0-20270102125233-fc0119d44b29/go.mod h1:g2cQmv0ph+BV79dpRewiysPXxVAxmWjouQCcCnm3Qvk=
-github.com/ebitengine/media v0.0.0-20270102134849-f1195ab4194a h1:ohq+wpRAM9Vr9bgienMOtCYsXzQr3BBzcXmXQopYLNM=
-github.com/ebitengine/media v0.0.0-20270102134849-f1195ab4194a/go.mod h1:g2cQmv0ph+BV79dpRewiysPXxVAxmWjouQCcCnm3Qvk=
+github.com/ebitengine/media v0.0.0-20270102145615-8d5ea92505d9 h1:/TpyGm14g226NjklkkTk/hqM5xaDzi4uFLiE78oWIZ4=
+github.com/ebitengine/media v0.0.0-20270102145615-8d5ea92505d9/go.mod h1:g2cQmv0ph+BV79dpRewiysPXxVAxmWjouQCcCnm3Qvk=
 github.com/ebitengine/oto/v3 v3.5.1 h1:7gL5DxxSQp8S1Me2jDSp+gSAyondYxpjM5RPBBqLT0c=
 github.com/ebitengine/oto/v3 v3.5.1/go.mod h1:Elkm7yzTRns3w2efvibzVOoQ65YOwmec9a76dCiK10o=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
@@ -27,8 +25,6 @@ github.com/hajimehoshi/go-mp3 v0.3.4/go.mod h1:fRtZraRFcWb0pu7ok0LqyFhCUrPeMsGRS
 github.com/hajimehoshi/oto/v2 v2.3.1/go.mod h1:seWLbgHH7AyUMYKfKYT9pg7PhUu9/SisyJvNTT+ASQo=
 github.com/jakecoffman/cp/v2 v2.4.0 h1:Mf5SIl1/mV4igtTWnSF4LqJ5LyYNdOiqyF/qKCkDiYU=
 github.com/jakecoffman/cp/v2 v2.4.0/go.mod h1:6lPSBgxx6+//RIlSaMH3XaXtcCwPY1ZCJox1ThK5bZw=
-github.com/jfreymuth/oggvorbis v1.0.6 h1:tDsGSDyyvonacsvge6mUP9lN4T+7PZZ/CnTUcEtoQbI=
-github.com/jfreymuth/oggvorbis v1.0.6/go.mod h1:B7bS+pWCtjSqks+24YBvmwTL6YbMWx15/Jx2lXlXFfc=
 github.com/jfreymuth/pulse v0.1.3 h1:bc5TdxiB8E+2INnFjFWWgyfgXtz2IyNNNCX+Wt/ZD14=
 github.com/jfreymuth/pulse v0.1.3/go.mod h1:cpYspI6YljhkUf1WLXLLDmeaaPFc3CnGLjDZf9dZ4no=
 github.com/kisielk/errcheck v1.30.0 h1:ZIxNDAfAd4larXHTceoZP/dYPAB90dHg1OYhA2sVh5k=

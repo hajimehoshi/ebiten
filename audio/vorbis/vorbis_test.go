@@ -17,13 +17,12 @@ package vorbis_test
 import (
 	"bytes"
 	_ "embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"testing"
-
-	"github.com/jfreymuth/oggvorbis"
 
 	"github.com/hajimehoshi/ebiten/v2/audio"
 	"github.com/hajimehoshi/ebiten/v2/audio/vorbis"
@@ -56,16 +55,14 @@ func TestMono(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := oggvorbis.NewReader(bytes.NewReader(bs))
+	decoded, err := io.ReadAll(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// The stream decoded by audio/vorbis.DecodeWithSampleRate() is always 16bit stereo.
-	// On the other hand, the original vorbis package is monaural.
-	// As Length() represents the number of samples,
-	// this needs to be multiplied by 2 (= bytes in 16bits).
-	if got, want := s.Length(), r.Length()*2*2; got != want {
+	if len(decoded) == 0 {
+		t.Fatalf("len(decoded): got 0, want > 0")
+	}
+	if got, want := s.Length(), int64(len(decoded)); got != want {
 		t.Errorf("s.Length(): got: %d, want: %d", got, want)
 	}
 
@@ -82,16 +79,14 @@ func TestMonoF32(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := oggvorbis.NewReader(bytes.NewReader(bs))
+	decoded, err := io.ReadAll(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// The stream decoded by audio/vorbis.DecodeF32() is always 32bit float stereo.
-	// On the other hand, the original vorbis package is monaural.
-	// As Length() represents the number of samples,
-	// this needs to be multiplied by 4 (= bytes in 32bits).
-	if got, want := s.Length(), r.Length()*2*4; got != want {
+	if len(decoded) == 0 {
+		t.Fatalf("len(decoded): got 0, want > 0")
+	}
+	if got, want := s.Length(), int64(len(decoded)); got != want {
 		t.Errorf("s.Length(): got: %d, want: %d", got, want)
 	}
 }
@@ -674,22 +669,31 @@ func TestDecodeSourceErrorWithData(t *testing.T) {
 			src.failAt = int64(len(c.data) / 2)
 
 			buf := make([]byte, len(want))
-			n, err := s.Read(buf)
-			if !errors.Is(err, errSourceRead) {
-				t.Errorf("Read: got error %v, want %v", err, errSourceRead)
+			var total int
+			var readErr error
+			for total < len(buf) {
+				var n int
+				n, readErr = s.Read(buf[total:])
+				total += n
+				if readErr != nil {
+					break
+				}
 			}
-			if n <= 0 {
-				t.Errorf("Read: got %d bytes, want a positive count delivered with the error", n)
+			if !errors.Is(readErr, errSourceRead) {
+				t.Errorf("Read: got error %v, want %v", readErr, errSourceRead)
 			}
-			if !bytes.Equal(buf[:n], want[:n]) {
-				t.Errorf("Read: the %d bytes delivered with the error differ from a stream without the error", n)
+			if total <= 0 {
+				t.Errorf("Read: got %d bytes, want a positive count delivered before the error", total)
+			}
+			if !bytes.Equal(buf[:total], want[:total]) {
+				t.Errorf("Read: the %d bytes delivered before the error differ from a stream without the error", total)
 			}
 
 			pos, err := s.Seek(0, io.SeekCurrent)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := pos, int64(n); got != want {
+			if got, want := pos, int64(total); got != want {
 				t.Errorf("Seek(0, io.SeekCurrent): got %d, want %d", got, want)
 			}
 		})
@@ -1177,14 +1181,44 @@ func TestSeekCurrentDoesNotSeekSource(t *testing.T) {
 	}
 }
 
-// truncateLastPage returns a stream whose last Ogg page is cut in its header, so that the
-// decoder cannot read the last granule position and reports an unknown length.
+// clearGranulePositions returns a copy of bs with every complete Ogg page's granule
+// position set to -1 (and its page CRC updated), so a seekable decoder reports an unknown length.
+func clearGranulePositions(bs []byte) []byte {
+	out := append([]byte(nil), bs...)
+	for off := 0; off+27 <= len(out); {
+		if string(out[off:off+4]) != "OggS" {
+			break
+		}
+		numSegs := int(out[off+26])
+		if off+27+numSegs > len(out) {
+			break
+		}
+		var bodyLen int
+		for _, l := range out[off+27 : off+27+numSegs] {
+			bodyLen += int(l)
+		}
+		pageLen := 27 + numSegs + bodyLen
+		if off+pageLen > len(out) {
+			break
+		}
+		page := out[off : off+pageLen]
+		binary.LittleEndian.PutUint64(page[6:14], ^uint64(0))
+		binary.LittleEndian.PutUint32(page[22:26], 0)
+		binary.LittleEndian.PutUint32(page[22:26], oggCRC32(page))
+		off += pageLen
+	}
+	return out
+}
+
+// truncateLastPage returns a stream whose last Ogg page is cut in its header and whose
+// remaining pages have unknown granule positions, so the decoder reports an unknown length
+// and encounters io.ErrUnexpectedEOF at the end.
 func truncateLastPage(bs []byte) []byte {
 	i := bytes.LastIndex(bs, []byte("OggS"))
 	if i < 0 {
 		panic("vorbis_test: no Ogg page is found")
 	}
-	return bs[:i+3]
+	return clearGranulePositions(bs[:i+3])
 }
 
 func TestSeekEndWithUnknownLength(t *testing.T) {
@@ -1311,5 +1345,75 @@ func TestResampledNonSeeker(t *testing.T) {
 	}
 	if !bytes.Equal(append(prefix, rest...), want) {
 		t.Error("failed seeks changed the decoded stream")
+	}
+}
+
+func oggCRC32(data []byte) uint32 {
+	var crc uint32
+	for _, b := range data {
+		crc ^= uint32(b) << 24
+		for range 8 {
+			if crc&0x80000000 != 0 {
+				crc = (crc << 1) ^ 0x04c11db7
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+	return crc
+}
+
+func buildOggPage(headerType byte, granule uint64, serial, seq uint32, payload []byte) []byte {
+	page := make([]byte, 27+1+len(payload))
+	copy(page[0:4], "OggS")
+	page[4] = 0
+	page[5] = headerType
+	binary.LittleEndian.PutUint64(page[6:14], granule)
+	binary.LittleEndian.PutUint32(page[14:18], serial)
+	binary.LittleEndian.PutUint32(page[18:22], seq)
+	page[26] = 1
+	page[27] = byte(len(payload))
+	copy(page[28:], payload)
+	binary.LittleEndian.PutUint32(page[22:26], oggCRC32(page))
+	return page
+}
+
+func minimalOggOpus() []byte {
+	opusHead := make([]byte, 19)
+	copy(opusHead[0:8], "OpusHead")
+	opusHead[8] = 1 // version
+	opusHead[9] = 2 // channels
+	binary.LittleEndian.PutUint16(opusHead[10:12], 312)
+	binary.LittleEndian.PutUint32(opusHead[12:16], 48000)
+
+	opusTags := make([]byte, 16)
+	copy(opusTags[0:8], "OpusTags")
+
+	var buf []byte
+	buf = append(buf, buildOggPage(0x02, 0, 1, 0, opusHead)...)
+	buf = append(buf, buildOggPage(0x04, 0, 1, 1, opusTags)...)
+	return buf
+}
+
+func TestRejectOggOpus(t *testing.T) {
+	opusData := minimalOggOpus()
+	for _, tc := range []struct {
+		name   string
+		decode func(io.Reader) (*vorbis.Stream, error)
+	}{
+		{
+			name:   "DecodeF32",
+			decode: vorbis.DecodeF32,
+		},
+		{
+			name:   "DecodeWithoutResampling",
+			decode: vorbis.DecodeWithoutResampling,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.decode(bytes.NewReader(opusData)); err == nil {
+				t.Errorf("%s(Ogg/Opus): got nil error, want non-nil error", tc.name)
+			}
+		})
 	}
 }

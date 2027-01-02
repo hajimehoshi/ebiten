@@ -6,7 +6,7 @@ require (
 	github.com/ebitengine/debugui v0.3.1
 	github.com/ebitengine/gomobile v0.0.0-20260820040257-d11f821a26a6
 	github.com/ebitengine/hideconsole v1.0.0
-	github.com/ebitengine/media v0.0.0-20270102134849-f1195ab4194a
+	github.com/ebitengine/media v0.0.0-20270102145615-8d5ea92505d9
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/ebitengine/purego v0.11.3
 	github.com/gen2brain/mpeg v0.7.0
@@ -14,7 +14,6 @@ require (
 	github.com/hajimehoshi/bitmapfont/v4 v4.2.0
 	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/jakecoffman/cp/v2 v2.4.0
-	github.com/jfreymuth/oggvorbis v1.0.6
 	github.com/kisielk/errcheck v1.30.0
 	golang.org/x/image v0.49.0
 	golang.org/x/mod v0.44.0
