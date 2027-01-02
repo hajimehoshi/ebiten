@@ -21,7 +21,9 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/bitmapfont/v4"
+	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/math/fixed"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/examples/resources/fonts"
@@ -153,5 +155,95 @@ func TestMultiFaceRightToLeft(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type lineGapGoXFace struct {
+	testGoXFace
+	lineGap int
+}
+
+func (f *lineGapGoXFace) Metrics() font.Metrics {
+	m := f.testGoXFace.Metrics()
+	m.Height = m.Ascent + m.Descent + fixed.I(f.lineGap)
+	return m
+}
+
+func TestMultiFaceMetricsLineGap(t *testing.T) {
+	negative5 := text.NewGoXFace(&lineGapGoXFace{lineGap: -5})
+	negative2 := text.NewGoXFace(&lineGapGoXFace{lineGap: -2})
+	zero := text.NewGoXFace(&lineGapGoXFace{})
+	positive := text.NewGoXFace(&lineGapGoXFace{lineGap: 3})
+	for _, tc := range []struct {
+		name  string
+		faces []text.Face
+		want  float64
+	}{
+		{
+			name:  "single negative",
+			faces: []text.Face{negative5},
+			want:  -5,
+		},
+		{
+			name:  "different negative gaps",
+			faces: []text.Face{negative5, negative2},
+			want:  -2,
+		},
+		{
+			name:  "different negative gaps reversed",
+			faces: []text.Face{negative2, negative5},
+			want:  -2,
+		},
+		{
+			name:  "negative and zero",
+			faces: []text.Face{negative5, zero},
+			want:  0,
+		},
+		{
+			name:  "zero and negative",
+			faces: []text.Face{zero, negative5},
+			want:  0,
+		},
+		{
+			name:  "negative and positive",
+			faces: []text.Face{negative5, positive},
+			want:  3,
+		},
+		{
+			name:  "positive and negative",
+			faces: []text.Face{positive, negative5},
+			want:  3,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			multi, err := text.NewMultiFace(tc.faces...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := multi.Metrics().HLineGap; got != tc.want {
+				t.Errorf("HLineGap = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+type negativeDescentGoXFace struct {
+	testGoXFace
+}
+
+func (f *negativeDescentGoXFace) Metrics() font.Metrics {
+	m := f.testGoXFace.Metrics()
+	m.Descent = fixed.I(-1)
+	return m
+}
+
+func TestMultiFaceMetricsNegativeDescent(t *testing.T) {
+	face := text.NewGoXFace(&negativeDescentGoXFace{})
+	multi, err := text.NewMultiFace(face)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := multi.Metrics().HDescent, -1.0; got != want {
+		t.Errorf("HDescent = %v, want %v", got, want)
 	}
 }
