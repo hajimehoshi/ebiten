@@ -1125,6 +1125,36 @@ func TestAdvanceAtBidi(t *testing.T) {
 	}
 }
 
+func TestAdvanceAtRTLClusterWithCombiningMark(t *testing.T) {
+	source, err := text.NewGoTextFaceSource(bytes.NewReader(fonts.MPlus1pRegular_ttf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	face := &text.GoTextFace{
+		Source: source,
+		Size:   32,
+	}
+
+	const str = "xא\u05b7בy"
+	glyphs := text.AppendLazyGlyphs(nil, str, face, nil)
+	var rightEdge float64
+	var clusterGlyphs int
+	for _, g := range glyphs {
+		if g.StartIndexInBytes == len("x") {
+			rightEdge = max(rightEdge, g.OriginX+g.AdvanceX)
+			clusterGlyphs++
+		}
+	}
+	if clusterGlyphs < 2 {
+		t.Fatal("expected a multi-glyph cluster")
+	}
+	for i := len("x"); i < len("xא\u05b7"); i++ {
+		if got := text.AdvanceAt(str, i, face); got != rightEdge {
+			t.Errorf("AdvanceAt(%q, %d) = %v, want %v", str, i, got, rightEdge)
+		}
+	}
+}
+
 // TestAdvanceAtRTLLineUnderChunker covers a pure-RTL line on an LTR
 // face: the chunker emits the RTL run whole, and the in-chunk layout
 // must still place logically-earlier RTL bytes visually to the right

@@ -626,9 +626,10 @@ func buildAdvances(outputs []shaping.Output, text string) []fixed.Int26_6 {
 			} else {
 				leading = runLeftX + cum
 			}
-			// The first glyph of a multi-glyph cluster wins; later
-			// glyphs in the same cluster share the leading edge.
-			if !set[startByte] {
+			// HarfBuzz emits glyphs in visual order. For an LTR cluster,
+			// use the first glyph's left edge. For an RTL cluster, use
+			// the last glyph's right edge.
+			if rtl || !set[startByte] {
 				a[startByte] = leading
 				set[startByte] = true
 			}
