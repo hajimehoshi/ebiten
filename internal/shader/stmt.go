@@ -443,6 +443,7 @@ func (cs *compileState) parseStmt(block *block, fname string, stmt ast.Stmt, inP
 			}
 		}
 
+		var outAssignments []shaderir.Stmt
 		for i, t := range types {
 			expr := exprs[i]
 			var outT shaderir.Type
@@ -486,7 +487,22 @@ func (cs *compileState) parseStmt(block *block, fname string, stmt ast.Stmt, inP
 			}
 
 			if len(outParams) > 0 {
-				stmts = append(stmts, shaderir.Stmt{
+				// A named result can refer to an earlier result's original value.
+				// Evaluate these expressions before writing any of the results.
+				if usesLocalVariable(expr, len(inParams), len(inParams)+i) {
+					idx := block.totalLocalVariableCount()
+					block.vars = append(block.vars, variable{typ: outT})
+					tmp := shaderir.Expr{
+						Type:  shaderir.LocalVariable,
+						Index: idx,
+					}
+					stmts = append(stmts, shaderir.Stmt{
+						Type:  shaderir.Assign,
+						Exprs: []shaderir.Expr{tmp, expr},
+					})
+					expr = tmp
+				}
+				outAssignments = append(outAssignments, shaderir.Stmt{
 					Type: shaderir.Assign,
 					Exprs: []shaderir.Expr{
 						{
@@ -507,6 +523,7 @@ func (cs *compileState) parseStmt(block *block, fname string, stmt ast.Stmt, inP
 		}
 
 		if len(outParams) > 0 {
+			stmts = append(stmts, outAssignments...)
 			stmts = append(stmts, shaderir.Stmt{
 				Type: shaderir.Return,
 			})
@@ -594,6 +611,19 @@ func (cs *compileState) parseStmt(block *block, fname string, stmt ast.Stmt, inP
 		return nil, false
 	}
 	return stmts, true
+}
+
+// usesLocalVariable reports whether expr uses a local variable whose index is in [start, end).
+func usesLocalVariable(expr shaderir.Expr, start, end int) bool {
+	if expr.Type == shaderir.LocalVariable && start <= expr.Index && expr.Index < end {
+		return true
+	}
+	for _, e := range expr.Exprs {
+		if usesLocalVariable(e, start, end) {
+			return true
+		}
+	}
+	return false
 }
 
 // returnCountErrorPos returns where to report stmt returning got values instead of want: the first extra
