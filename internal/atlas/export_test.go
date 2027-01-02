@@ -17,6 +17,8 @@ package atlas
 import (
 	"weak"
 
+	"github.com/hajimehoshi/ebiten/v2/internal/graphicscommand"
+	"github.com/hajimehoshi/ebiten/v2/internal/packing"
 	"github.com/hajimehoshi/ebiten/v2/internal/shaderir"
 )
 
@@ -143,4 +145,25 @@ func (a *gpuResourcesState) RequestToRestoreGPUResources() bool {
 
 func (a *gpuResourcesState) StartRestoringGPUResourcesIfNeeded() bool {
 	return a.startRestoringGPUResourcesIfNeeded()
+}
+
+// BackendForTesting exposes an isolated backend for allocation tests.
+type BackendForTesting = backend
+type BackendTypeForTesting = backendType
+
+const (
+	BackendTypeSourceForTesting      = backendTypeSource
+	BackendTypeDestinationForTesting = backendTypeDestination
+)
+
+func NewBackendForTesting(w, h int, typ BackendTypeForTesting) *BackendForTesting {
+	return &backend{width: w, height: h, typ: typ, page: packing.NewPage(w, h, 2048, 0), backendImage: graphicscommand.NewImage(w, h, false, "")}
+}
+
+func (b *backend) AllocForTesting(w, h int) *packing.Node { return b.page.Alloc(w, h) }
+func (b *backend) PageSizeForTesting() (int, int)         { return b.page.Size() }
+func (b *backend) DisposeForTesting()                     { b.backendImage.Dispose() }
+func (b *backend) SetSourceInThisFrameForTesting(v bool)  { b.sourceInThisFrame = v }
+func FindBackendForTesting(backends []*BackendForTesting, typ BackendTypeForTesting, width, height int, newPageArea int64, memoryAware bool) (*BackendForTesting, *packing.Node) {
+	return findBackend(backends, typ, width, height, newPageArea, memoryAware)
 }
