@@ -623,15 +623,21 @@ func (p *Path) Arc(x, y, radius, startAngle, endAngle float32, dir Direction) {
 // while the partial arcs at large angles (1_000_006.375, remainder 0.092; and the sweep ending
 // exactly at 1<<20, remainder 0.0918) are outside theirs and stay partial arcs. Each turn
 // value is compared directly against the interval, the exact turn, the turn as a float32
-// constant, and the turn as built by scaling the float32 2π constant by n in float32
-// arithmetic, since a caller may have built the end angle from any of these: adding a
+// constant, the turn as built by scaling the float32 2π constant by n in float32
+// arithmetic, and n times the float32 2π constant in float64, since a caller may have
+// built the end angle from any of these: adding a
 // separate tolerance for the float32 turn would accept partial arcs whose interval contains
 // neither value, for example start = float32(0.001) with end one float32 step below
 // start+2π, whose largest consistent sweep (6.2831851711) is below both 2π (6.2831853072)
 // and float32(2π) (6.2831854820). The scaled turn matters because scaling rounds the
 // product a second time: for n = 5 the scaled turn (31.4159278870) is above both the exact
 // turn (31.4159265359) and the float32 turn (31.4159259796), and only the scaled turn lies
-// in the sweep interval, whose lower end is 31.4159272015. The price of this check is that
+// in the sweep interval, whose lower end is 31.4159272015. The float64 product matters
+// when the caller's start + float32(turns)*2*math.Pi is fused into a single
+// multiply-add (as on macOS arm64): the product is then never rounded to float32, so
+// for three turns from 6° the endpoint lands one float32 step above the unfused one
+// and only 3 * float64(float32(2π)) (18.8495564461) lies in the sweep interval, whose
+// lower end is 18.8495563231. The price of this check is that
 // a partial sweep within
 // the rounding error of a full turn is indistinguishable from a full turn and is treated as
 // one; at ordinary angles that is under a microradian, and at very large angles the float32
@@ -650,8 +656,9 @@ func isFullCircleSweep(startAngle, endAngle float32) bool {
 	sweepLo := sweep - (float32StepDown(hi)+float32StepUp(lo))/2
 	sweepHi := sweep + (float32StepUp(hi)+float32StepDown(lo))/2
 	// A full circle when a whole number of turns lies within that range, either the exact
-	// turn, the turn as a float32 constant, or the turn as built by scaling the float32
-	// 2π constant by n in float32 arithmetic.
+	// turn, the turn as a float32 constant, the turn as built by scaling the float32
+	// 2π constant by n in float32 arithmetic, or n times the float32 2π constant in
+	// float64 (the fused multiply-add case).
 	turn := n * 2 * math.Pi
 	if turn >= sweepLo && turn <= sweepHi {
 		return true
@@ -661,7 +668,11 @@ func isFullCircleSweep(startAngle, endAngle float32) bool {
 		return true
 	}
 	turnScaled := float64(float32(n) * float32(2*math.Pi))
-	return turnScaled >= sweepLo && turnScaled <= sweepHi
+	if turnScaled >= sweepLo && turnScaled <= sweepHi {
+		return true
+	}
+	turnFMA := n * float64(float32(2*math.Pi))
+	return turnFMA >= sweepLo && turnFMA <= sweepHi
 }
 
 // float32StepUp returns the spacing from x to the next float32 value above it.

@@ -660,6 +660,42 @@ func TestArcFullCircleUntypedConstants340Degrees(t *testing.T) {
 	}
 }
 
+func TestArcFullCircleFusedMultiplyAdd(t *testing.T) {
+	const (
+		cx     = 100
+		cy     = 100
+		radius = 50
+	)
+
+	// Three turns from 6° must be a full circle even when the caller's
+	// start + float32(turns)*2*math.Pi is fused into a single multiply-add, as Go
+	// does on macOS arm64: the product is never rounded to float32, so the endpoint
+	// lands one float32 step above the unfused one and the sweep interval contains
+	// neither the exact turn nor the float32 turn, only 3 * float64(float32(2π)).
+	// Reproduced by Hajime Hoshi on PR #4097: this gave Bounds (149,105)-(150,106)
+	// instead of a full circle. Constructing the endpoint in float64 reproduces the
+	// fused result on every platform.
+	start := float32(6) * math.Pi / 180
+	end := float32(float64(start) + 3*float64(float32(2*math.Pi)))
+
+	for _, dir := range []vector.Direction{vector.Clockwise, vector.CounterClockwise} {
+		s, e := start, end
+		if dir == vector.CounterClockwise {
+			s, e = e, s
+		}
+
+		var p vector.Path
+		p.Arc(cx, cy, radius, s, e, dir)
+
+		got := p.Bounds()
+		inner := image.Rect(cx-radius+1, cy-radius+1, cx+radius-1, cy+radius-1)
+		outer := image.Rect(cx-radius-1, cy-radius-1, cx+radius+1, cy+radius+1)
+		if !inner.In(got) || !got.In(outer) {
+			t.Errorf("dir: %d: bounds: got: %v, want: a rectangle between %v and %v", dir, got, inner, outer)
+		}
+	}
+}
+
 // Issue #3330
 func TestFillPathSubImage(t *testing.T) {
 	dst := ebiten.NewImage(16, 16)
