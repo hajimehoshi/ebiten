@@ -350,3 +350,54 @@ func TestDrawBatchVertexData(t *testing.T) {
 		t.Errorf("draws = %v, want %v", driver.draws, wantDraws)
 	}
 }
+
+// Issue #4149
+func TestIntermediateFlushesShareGeometryStorage(t *testing.T) {
+	var manager graphicscommand.CommandQueueManagerForTesting
+	var driver drawDriver
+	const vertexCount = 30000
+	draw := newDrawer(t, &manager, vertexCount)
+	defer graphicscommand.SetRenderThreadForTesting(thread.NewNoopThread())()
+	for range 4 {
+		for range 16 {
+			draw()
+			if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModeIntermediate); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModePresent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vertices, indices := manager.RetainedGeometryForTesting()
+	if limit := 4 * vertexCount * graphics.VertexFloatCount; vertices > limit {
+		t.Errorf("retained vertex floats = %d, want at most %d", vertices, limit)
+	}
+	if limit := 4 * vertexCount; indices > limit {
+		t.Errorf("retained indices = %d, want at most %d", indices, limit)
+	}
+}
+
+func TestMixedDrawSizesShareVertexStorage(t *testing.T) {
+	var manager graphicscommand.CommandQueueManagerForTesting
+	var driver drawDriver
+	const vertexCount = 30000
+	large := newDrawer(t, &manager, vertexCount)
+	small := newDrawer(t, &manager, 3)
+	defer graphicscommand.SetRenderThreadForTesting(thread.NewNoopThread())()
+	flush := func(draw func(), mode graphicsdriver.FlushMode) {
+		draw()
+		if err := manager.FlushForTesting(&driver, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 4 {
+		flush(small, graphicsdriver.FlushModeIntermediate)
+		flush(large, graphicsdriver.FlushModeIntermediate)
+		flush(small, graphicsdriver.FlushModePresent)
+	}
+	vertices, _ := manager.RetainedGeometryForTesting()
+	if limit := 3 * vertexCount * graphics.VertexFloatCount / 2; vertices > limit {
+		t.Errorf("retained vertex floats = %d, want at most %d", vertices, limit)
+	}
+}

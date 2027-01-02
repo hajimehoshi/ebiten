@@ -70,3 +70,13 @@ func SetRenderThreadForTesting(t thread.Thread) func() {
 }
 
 var EnqueueDrawTrianglesForTesting = (*commandQueueManager).enqueueDrawTrianglesCommand
+
+// RetainedGeometryForTesting returns the numbers of the vertex floats and the indices that the queues can hold
+// without growing.
+func (c *commandQueueManager) RetainedGeometryForTesting() (vertices, indices int) {
+	for _, q := range append([]*commandQueue{c.current}, c.pool.cache...) {
+		vertices += cap(q.vertices)
+		indices += cap(q.indices)
+	}
+	return vertices, indices
+}

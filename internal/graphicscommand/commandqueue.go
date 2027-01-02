@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -328,9 +329,10 @@ func (q *commandQueue) flush(graphicsDriver graphicsdriver.Graphics, mode graphi
 		q.vertices = q.vertices[:0]
 		q.indices = q.indices[:0]
 		q.tmpNumVertexFloats = 0
+		q.uint32sBuffer.reset()
 
 		if mode != graphicsdriver.FlushModeIntermediate {
-			q.releaseResources()
+			q.finalizers = runFinalizers(q.finalizers)
 		}
 	}()
 
@@ -390,13 +392,12 @@ func (q *commandQueue) flush(graphicsDriver graphicsdriver.Graphics, mode graphi
 	return nil
 }
 
-func (q *commandQueue) releaseResources() {
-	q.uint32sBuffer.reset()
-	for i, f := range q.finalizers {
+// runFinalizers calls the finalizers and returns the emptied slice for reuse.
+func runFinalizers(finalizers []func()) []func() {
+	for _, f := range finalizers {
 		f()
-		q.finalizers[i] = nil
 	}
-	q.finalizers = q.finalizers[:0]
+	return slices.Delete(finalizers, 0, len(finalizers))
 }
 
 type rectangleF32 struct {
@@ -578,9 +579,9 @@ type commandQueueManager struct {
 	pool    commandQueuePool
 	current *commandQueue
 
-	// queuesInUse holds queues whose resources are still needed by the current frame.
-	// Only the render thread accesses queuesInUse.
-	queuesInUse []*commandQueue
+	// pendingFinalizers holds the finalizers of the intermediate flushes in the current frame.
+	// Only the render thread accesses pendingFinalizers.
+	pendingFinalizers []func()
 
 	// pendingReadPixels holds the pixel read-backs that have not been finished yet.
 	// Only the render thread accesses pendingReadPixels.
@@ -625,17 +626,16 @@ func (c *commandQueueManager) enqueueCommand(command command) {
 // finishCommandQueueFlush must be called on the render thread.
 func (c *commandQueueManager) finishCommandQueueFlush(queue *commandQueue, mode graphicsdriver.FlushMode) {
 	if mode == graphicsdriver.FlushModeIntermediate {
-		c.queuesInUse = append(c.queuesInUse, queue)
+		// The graphics driver no longer refers to the queue's vertices, indices, and uniforms after the flush.
+		// Only the finalizers must wait for the end of the frame.
+		c.pendingFinalizers = append(c.pendingFinalizers, queue.finalizers...)
+		queue.finalizers = slices.Delete(queue.finalizers, 0, len(queue.finalizers))
+		c.pool.put(queue)
 		return
 	}
 
-	// End has submitted the frame's commands, so every queue used by this frame can be reused.
-	for i, q := range c.queuesInUse {
-		q.releaseResources()
-		c.pool.put(q)
-		c.queuesInUse[i] = nil
-	}
-	c.queuesInUse = c.queuesInUse[:0]
+	// End has submitted the frame's commands.
+	c.pendingFinalizers = runFinalizers(c.pendingFinalizers)
 	c.pool.put(queue)
 	graphics.EndFrame()
 }
