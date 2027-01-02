@@ -35,18 +35,13 @@ type CustomCursorShape struct {
 	hotspot  image.Point
 }
 
-func NewCustomCursorShape(images []image.Image, baseSize, hotspot image.Point, snapshot func(image.Image) image.Image) *CustomCursorShape {
-	snapshots := make([]image.Image, len(images))
-	for i, img := range images {
-		snapshots[i] = snapshot(img)
-	}
-
-	slices.SortStableFunc(snapshots, func(a, b image.Image) int {
+func NewCustomCursorShape(images []image.Image, baseSize, hotspot image.Point) *CustomCursorShape {
+	sorted := slices.SortedStableFunc(slices.Values(images), func(a, b image.Image) int {
 		x, y := a.Bounds().Size(), b.Bounds().Size()
 		return cmp.Or(cmp.Compare(int64(x.X)*int64(x.Y), int64(y.X)*int64(y.Y)), cmp.Compare(x.X, y.X))
 	})
 
-	return &CustomCursorShape{images: snapshots, baseSize: baseSize, hotspot: hotspot}
+	return &CustomCursorShape{images: sorted, baseSize: baseSize, hotspot: hotspot}
 }
 
 func (s *CustomCursorShape) selectImage(target image.Point) int {
@@ -75,13 +70,6 @@ func (s *CustomCursorShape) imageForScale(scale float64) (*image.NRGBA, image.Po
 	hotspot := image.Pt(min(size.X-1, int(scaled(s.hotspot.X))), min(size.Y-1, int(scaled(s.hotspot.Y))))
 
 	i := s.selectImage(size)
-	if src, ok := s.images[i].(*image.Uniform); ok {
-		dst := image.NewNRGBA(image.Rectangle{Max: size})
-		draw.Draw(dst, dst.Bounds(), src, image.Point{}, draw.Src)
-
-		return dst, hotspot
-	}
-
 	img, ok := s.images[i].(*image.NRGBA)
 	if !ok {
 		// Cache the original pixels, not the previous monitor's scaled bitmap.

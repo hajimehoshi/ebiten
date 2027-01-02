@@ -16,7 +16,6 @@ package ebiten_test
 
 import (
 	"image"
-	"image/color"
 	"testing"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -27,12 +26,6 @@ func TestNewCustomCursorShapeAcceptsLargerImage(t *testing.T) {
 
 	shape := ebiten.NewCustomCursorShape([]image.Image{img}, 32, 32, 4, 4)
 	if shape == nil {
-		t.Fatal("NewCustomCursorShape returned nil")
-	}
-}
-
-func TestNewCustomCursorShapeAcceptsUniform(t *testing.T) {
-	if ebiten.NewCustomCursorShape([]image.Image{image.NewUniform(color.White)}, 16, 16, 0, 0) == nil {
 		t.Fatal("NewCustomCursorShape returned nil")
 	}
 }

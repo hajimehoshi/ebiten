@@ -16,7 +16,6 @@ package ebiten
 
 import (
 	"image"
-	"image/color"
 	"image/draw"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/ui"
@@ -79,29 +78,18 @@ type CustomCursorShape struct {
 
 // NewCustomCursorShape creates a custom cursor shape from images.
 //
-// baseWidth and baseHeight specify the cursor's logical size in
-// device-independent pixels.
-// The hotspot (hotspotX, hotspotY) is relative to the base rectangle's
-// upper-left corner in the same units.
+// baseWidth and baseHeight specify the cursor's size in device-independent pixels.
+// The hotspot (hotspotX, hotspotY) is relative to the cursor's upper-left corner
+// in the same units.
 //
-// The images can be in any order and need not include an image at the base size.
-// Ebitengine selects the smallest image that covers the cursor's target width
-// and height in display pixels, or the largest image if none is large enough.
-// It scales the selected image as needed and repeats the selection when the
-// display scale changes.
+// images can be in any order and need not include an image of the base size.
+// The image most suitable for the display scale is used, scaled as needed.
+//
+// NewCustomCursorShape copies images, so the caller can modify or dispose of them
+// after the call.
 //
 // NewCustomCursorShape panics if images is empty, any image is nil or empty,
-// baseWidth or baseHeight is not positive, or the hotspot is outside the base
-// rectangle.
-//
-// On desktops, NewCustomCursorShape copies all images before returning.
-// On other platforms, it validates the arguments without reading pixels.
-// The caller can then modify or dispose of the source images, even if the
-// shape has not been applied.
-//
-// For example, a single 64×64 image with a base size of 32×32 and hotspot
-// (4, 4) is downsampled to 32×32 on a 1× display.
-// On a 2× display, Ebitengine uses the original pixels with hotspot (8, 8).
+// baseWidth or baseHeight is not positive, or the hotspot is outside the cursor.
 func NewCustomCursorShape(images []image.Image, baseWidth, baseHeight, hotspotX, hotspotY int) *CustomCursorShape {
 	if len(images) == 0 {
 		panic("ebiten: cursor images are empty")
@@ -127,28 +115,28 @@ func NewCustomCursorShape(images []image.Image, baseWidth, baseHeight, hotspotX,
 		if b.Dx() <= 0 || b.Dy() <= 0 {
 			panic("ebiten: cursor image is empty")
 		}
-
 	}
 
-	return &CustomCursorShape{shape: ui.NewCustomCursorShape(images, base.Size(), hotspot, snapshotCursorImage)}
+	copied := make([]image.Image, len(images))
+	for i, img := range images {
+		copied[i] = copyCursorImage(img)
+	}
+
+	return &CustomCursorShape{shape: ui.NewCustomCursorShape(copied, base.Size(), hotspot)}
 }
 
-func snapshotCursorImage(img image.Image) image.Image {
-	switch src := img.(type) {
-	case *Image:
+func copyCursorImage(img image.Image) image.Image {
+	if img, ok := img.(*Image); ok {
 		// Copy on the GPU so this also works before RunGame starts, when
 		// reading pixels from an Image is not possible.
-		return NewImageFromImage(src)
-	case *image.Uniform:
-		// Snapshot the color without allocating the uniform's unbounded rectangle.
-		return image.NewUniform(color.NRGBAModel.Convert(src.C))
-	default:
-		b := img.Bounds()
-		snapshot := image.NewNRGBA(image.Rectangle{Max: b.Size()})
-		draw.Draw(snapshot, snapshot.Bounds(), img, b.Min, draw.Src)
-
-		return snapshot
+		return NewImageFromImage(img)
 	}
+
+	b := img.Bounds()
+	copied := image.NewNRGBA(image.Rectangle{Max: b.Size()})
+	draw.Draw(copied, copied.Bounds(), img, b.Min, draw.Src)
+
+	return copied
 }
 
 // SetCustomCursorShape overrides the standard cursor shape without changing

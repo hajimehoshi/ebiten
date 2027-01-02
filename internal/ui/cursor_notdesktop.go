@@ -20,7 +20,7 @@ import "image"
 
 type CustomCursorShape struct{}
 
-func NewCustomCursorShape(images []image.Image, baseSize, hotspot image.Point, snapshot func(image.Image) image.Image) *CustomCursorShape {
+func NewCustomCursorShape(images []image.Image, baseSize, hotspot image.Point) *CustomCursorShape {
 	return nil
 }
 

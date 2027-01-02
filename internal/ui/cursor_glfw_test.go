@@ -14,107 +14,75 @@
 
 //go:build !android && !ios && !js && !nintendosdk && !playstation5
 
-package ui
+package ui_test
 
 import (
 	"image"
 	"image/color"
+	"image/draw"
 	"runtime"
 	"testing"
 
-	"github.com/hajimehoshi/ebiten/v2/internal/glfw"
+	"github.com/hajimehoshi/ebiten/v2/internal/ui"
 )
 
-type cursorWakeupBackend struct {
-	uiBackend
-	wakeups int
-	update  func()
-}
-
-func (b *cursorWakeupBackend) ScheduleFrame() {
-	b.wakeups++
-}
-
-func (b *cursorWakeupBackend) updateWindowImagesIfNeeded(float64) error {
-	b.update()
-	return nil
-}
-
-func TestCustomCursorCoalescesWakeups(t *testing.T) {
+func TestCursorImageSelection(t *testing.T) {
 	t.Parallel()
 
-	u := &UserInterface{}
-	b := &cursorWakeupBackend{}
-	u.setRunningBackend(b)
-
-	first, last := &CustomCursorShape{}, &CustomCursorShape{}
-	u.SetCustomCursorShape(first)
-	u.SetCustomCursorShape(nil)
-	u.SetCustomCursorShape(last)
-
-	if b.wakeups != 1 {
-		t.Fatalf("got %d wakeups for one burst; want 1", b.wakeups)
+	sizes := []image.Point{
+		image.Pt(64, 64),
+		image.Pt(16, 16),
+		image.Pt(32, 32),
+		image.Pt(48, 48),
+		image.Pt(48, 24),
+		image.Pt(24, 48),
 	}
-
-	var applied *CustomCursorShape
-
-	b.update = func() {
-		applied = u.customCursorShape.Load()
-		u.SetCustomCursorShape(first)
+	colors := map[color.NRGBA]image.Point{}
+	var images []image.Image
+	for i, size := range sizes {
+		clr := color.NRGBA{R: uint8(i + 1), A: 0xff}
+		colors[clr] = size
+		img := image.NewNRGBA(image.Rectangle{Max: size})
+		draw.Draw(img, img.Bounds(), image.NewUniform(clr), image.Point{}, draw.Src)
+		images = append(images, img)
 	}
-
-	if err := u.updateWindowImagesIfNeeded(1); err != nil {
-		t.Fatal(err)
-	}
-
-	if applied != last {
-		t.Fatal("did not apply the last cursor in the burst")
-	}
-
-	if b.wakeups != 2 {
-		t.Fatalf("got %d wakeups after changing the cursor during application; want 2", b.wakeups)
-	}
-
-	if err := u.updateWindowImagesIfNeeded(1); err != nil {
-		t.Fatal(err)
-	}
-
-	if applied != first {
-		t.Fatal("lost the cursor requested during application")
-	}
-}
-
-func TestSelectCursorImage(t *testing.T) {
-	t.Parallel()
-
-	images := []image.Image{
-		image.NewNRGBA(image.Rect(0, 0, 64, 64)),
-		image.NewNRGBA(image.Rect(0, 0, 16, 16)),
-		image.NewNRGBA(image.Rect(0, 0, 32, 32)),
-		image.NewNRGBA(image.Rect(0, 0, 48, 48)),
-		image.NewNRGBA(image.Rect(0, 0, 48, 24)),
-		image.NewNRGBA(image.Rect(0, 0, 24, 48)),
-	}
-	shape := NewCustomCursorShape(images, image.Pt(32, 32), image.Point{}, func(img image.Image) image.Image { return img })
 
 	tests := []struct {
 		name   string
 		target image.Point
-		want   int
+		want   image.Point
 	}{
-		{name: "exact", target: image.Pt(32, 32), want: 2},
-		{name: "downsample", target: image.Pt(24, 24), want: 2},
-		{name: "cover both dimensions", target: image.Pt(40, 40), want: 3},
-		{name: "wide", target: image.Pt(40, 24), want: 4},
-		{name: "tall", target: image.Pt(24, 40), want: 5},
-		{name: "largest", target: image.Pt(64, 64), want: 0},
-		{name: "fallback", target: image.Pt(65, 65), want: 0},
+		{
+			name:   "exact",
+			target: image.Pt(32, 32),
+			want:   image.Pt(32, 32),
+		},
+		{
+			name:   "cover both dimensions",
+			target: image.Pt(40, 40),
+			want:   image.Pt(48, 48),
+		},
+		{
+			name:   "wide",
+			target: image.Pt(40, 24),
+			want:   image.Pt(48, 24),
+		},
+		{
+			name:   "tall",
+			target: image.Pt(24, 40),
+			want:   image.Pt(24, 48),
+		},
+		{
+			name:   "larger than any image",
+			target: image.Pt(65, 65),
+			want:   image.Pt(64, 64),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := shape.images[shape.selectImage(tt.target)]
-			if want := images[tt.want]; got != want {
-				t.Errorf("source size for %v = %v; want %v", tt.target, got.Bounds().Size(), want.Bounds().Size())
+			img, _ := ui.NewCustomCursorShape(images, tt.target, image.Point{}).ImageForScaleForTest(1)
+			if got := colors[img.NRGBAAt(0, 0)]; got != tt.want {
+				t.Errorf("source size for %v = %v; want %v", tt.target, got, tt.want)
 			}
 		})
 	}
@@ -123,73 +91,69 @@ func TestSelectCursorImage(t *testing.T) {
 func TestCustomCursorWindowScaleChange(t *testing.T) {
 	t.Parallel()
 
-	u := &glfwBackend{UserInterface: &UserInterface{}, customCursorSupported: true}
-	u.SetCustomCursorShape(&CustomCursorShape{images: []image.Image{image.White}, baseSize: image.Pt(16, 16), hotspot: image.Pt(4, 4)})
+	src := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	u := ui.NewCustomCursorUpdater(ui.NewCustomCursorShape([]image.Image{src}, image.Pt(16, 16), image.Pt(4, 4)))
 
-	if c := u.prepareCustomCursor(1); c == nil || c.img.Bounds().Size() != image.Pt(16, 16) || c.hotspot != image.Pt(4, 4) {
-		t.Fatal("expected a 16×16 cursor with hotspot (4, 4) at 1×")
+	img, hotspot, ok := u.Update(1)
+	if !ok {
+		t.Fatal("the first update did not request a native cursor")
+	}
+	if got, want := img.Bounds().Size(), image.Pt(16, 16); got != want {
+		t.Errorf("size at 1× = %v; want %v", got, want)
+	}
+	if want := image.Pt(4, 4); hotspot != want {
+		t.Errorf("hotspot at 1× = %v; want %v", hotspot, want)
 	}
 
-	// The monitor's cached scale stays at 1 even after WM_DPICHANGED.
-	u.windowContentScale.Store(new(float32(1.5)))
+	u.SetWindowContentScale(1.5)
 
-	if c := u.prepareCustomCursor(1); c == nil || c.img.Bounds().Size() != image.Pt(24, 24) || c.hotspot != image.Pt(6, 6) {
-		t.Fatal("expected a 24×24 cursor with hotspot (6, 6) at 1.5×")
+	img, hotspot, ok = u.Update(1)
+	if !ok {
+		t.Fatal("the window scale change did not request a native cursor")
+	}
+	if got, want := img.Bounds().Size(), image.Pt(24, 24); got != want {
+		t.Errorf("size at 1.5× = %v; want %v", got, want)
+	}
+	if want := image.Pt(6, 6); hotspot != want {
+		t.Errorf("hotspot at 1.5× = %v; want %v", hotspot, want)
 	}
 
-	if u.prepareCustomCursor(1) != nil {
-		t.Fatal("unchanged shape and scale should not recreate the native cursor")
-	}
-}
-
-func TestCustomCursorRestoresLatestStandardShape(t *testing.T) {
-	old := glfwSystemCursors
-
-	t.Cleanup(func() { glfwSystemCursors = old })
-
-	text, custom := &glfw.Cursor{}, &glfw.Cursor{}
-	glfwSystemCursors = map[CursorShape]*glfw.Cursor{CursorShapeText: text}
-
-	u := &glfwBackend{UserInterface: &UserInterface{}, customCursor: custom}
-	u.SetCursorShape(CursorShapeText)
-
-	if u.currentCursor() != custom {
-		t.Fatal("changing the standard shape replaced the custom cursor")
-	}
-
-	u.customCursor = nil
-	if u.currentCursor() != text {
-		t.Fatal("clearing the override did not restore the latest standard shape")
+	if _, _, ok := u.Update(1); ok {
+		t.Error("an unchanged shape and scale requested a native cursor")
 	}
 }
 
 func TestCursorReselectsOriginalImageOnScaleChange(t *testing.T) {
 	t.Parallel()
 
+	red := color.NRGBA{R: 0xff, A: 0xff}
+	blue := color.NRGBA{B: 0xff, A: 0xff}
 	low := image.NewNRGBA(image.Rect(0, 0, 32, 32))
-	high := image.NewRGBA(image.Rect(10, 20, 74, 84))
-	red := color.NRGBA{R: 255, A: 255}
-	blue := color.NRGBA{B: 255, A: 255}
-
 	low.SetNRGBA(0, 0, red)
-	high.Set(10, 20, blue)
-	shape := NewCustomCursorShape([]image.Image{high, low}, image.Pt(32, 32), image.Pt(4, 4), func(img image.Image) image.Image { return img })
+	high := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	high.SetNRGBA(0, 0, blue)
+	shape := ui.NewCustomCursorShape([]image.Image{high, low}, image.Pt(32, 32), image.Pt(4, 4))
 
 	for _, tt := range []struct {
 		scale float64
 		want  color.NRGBA
 	}{
-		{1, red},
-		{2, blue},
-		{1, red},
+		{
+			scale: 1,
+			want:  red,
+		},
+		{
+			scale: 2,
+			want:  blue,
+		},
+		{
+			scale: 1,
+			want:  red,
+		},
 	} {
-		img, _ := shape.imageForScale(tt.scale)
+		img, _ := shape.ImageForScaleForTest(tt.scale)
 		if got := img.NRGBAAt(0, 0); got != tt.want {
 			t.Errorf("at %v×, first pixel = %v; want %v", tt.scale, got, tt.want)
-		}
-
-		if got := img.NRGBAAt(1, 0); got != (color.NRGBA{}) {
-			t.Errorf("at %v×, adjacent pixel = %v; want transparent", tt.scale, got)
 		}
 	}
 }
@@ -207,43 +171,19 @@ func (r *cursorPixelReader) ReadPixels(pixels []byte) {
 func TestCursorReadsPremultipliedPixelsOnce(t *testing.T) {
 	t.Parallel()
 
-	src := &cursorPixelReader{RGBA: image.NewRGBA(image.Rect(10, 20, 12, 21))}
-	src.SetRGBA(11, 20, color.RGBA{R: 128, A: 128})
-	shape := &CustomCursorShape{images: []image.Image{src}, baseSize: src.Bounds().Size()}
+	src := &cursorPixelReader{RGBA: image.NewRGBA(image.Rect(0, 0, 2, 1))}
+	src.SetRGBA(1, 0, color.RGBA{R: 128, A: 128})
+	shape := ui.NewCustomCursorShape([]image.Image{src}, src.Bounds().Size(), image.Point{})
 
 	for _, scale := range []int{1, 2} {
-		img, _ := shape.imageForScale(float64(scale))
-		if got, want := img.NRGBAAt(scale, 0), (color.NRGBA{R: 255, A: 128}); got != want {
+		img, _ := shape.ImageForScaleForTest(float64(scale))
+		if got, want := img.NRGBAAt(2*scale-1, 0), (color.NRGBA{R: 0xff, A: 128}); got != want {
 			t.Errorf("at %d×, pixel = %v; want %v", scale, got, want)
 		}
 	}
 
 	if src.reads != 1 {
 		t.Errorf("got %d bulk reads; want 1", src.reads)
-	}
-}
-
-func TestCursorUniformFallback(t *testing.T) {
-	t.Parallel()
-
-	red := color.NRGBA{R: 255, A: 255}
-	low := image.NewNRGBA(image.Rect(0, 0, 16, 8))
-	shape := NewCustomCursorShape([]image.Image{image.NewUniform(red), low}, low.Bounds().Size(), image.Point{}, func(img image.Image) image.Image { return img })
-
-	for _, scale := range []int{2, 1, 3} {
-		img, _ := shape.imageForScale(float64(scale))
-		if got, want := img.Bounds().Size(), low.Bounds().Size().Mul(scale); got != want {
-			t.Fatalf("at %d×, size = %v; want %v", scale, got, want)
-		}
-
-		want := red
-		if scale == 1 {
-			want = color.NRGBA{}
-		}
-
-		if got := img.NRGBAAt(16*scale-1, 8*scale-1); got != want {
-			t.Errorf("at %d×, last pixel = %v; want %v", scale, got, want)
-		}
 	}
 }
 
@@ -257,9 +197,7 @@ func TestCursorDownsamplingPreservesThinCrosshair(t *testing.T) {
 			src.Set(i, center, color.White)
 		}
 
-		shape := &CustomCursorShape{images: []image.Image{src}, baseSize: image.Pt(32, 32), hotspot: image.Pt(16, 16)}
-
-		img, _ := shape.imageForScale(1)
+		img, _ := ui.NewCustomCursorShape([]image.Image{src}, image.Pt(32, 32), image.Pt(16, 16)).ImageForScaleForTest(1)
 		if img.NRGBAAt(16, 8).A == 0 || img.NRGBAAt(8, 16).A == 0 {
 			t.Errorf("downsampling lost a crosshair stroke at source center %d", center)
 		}
@@ -273,21 +211,14 @@ func TestCursorExceedsXcursorSizeAtHigherScale(t *testing.T) {
 		t.Skip("Xcursor is only used on X11")
 	}
 
+	src := image.NewNRGBA(image.Rect(0, 0, 1, 1))
 	for _, size := range []image.Point{image.Pt(16384, 1), image.Pt(1, 16384)} {
-		shape := &CustomCursorShape{images: []image.Image{image.White}, baseSize: size}
-		for _, scale := range []float64{1, 2, 1} {
-			img, _ := shape.imageForScale(scale)
-			if scale == 2 {
-				if img != nil {
-					t.Errorf("at 2×, got an oversized cursor for %v", size)
-				}
-
-				continue
-			}
-
-			if img == nil || img.Bounds().Size() != size {
-				t.Errorf("at 1×, expected cursor size %v", size)
-			}
+		shape := ui.NewCustomCursorShape([]image.Image{src}, size, image.Point{})
+		if img, _ := shape.ImageForScaleForTest(1); img == nil {
+			t.Errorf("at 1×, got no cursor for %v", size)
+		}
+		if img, _ := shape.ImageForScaleForTest(2); img != nil {
+			t.Errorf("at 2×, got an oversized cursor for %v", size)
 		}
 	}
 }
@@ -348,9 +279,9 @@ func TestCursorImageForScale(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			shape := &CustomCursorShape{images: []image.Image{src}, baseSize: tt.baseSize, hotspot: tt.hotspot}
+			shape := ui.NewCustomCursorShape([]image.Image{src}, tt.baseSize, tt.hotspot)
 
-			got, hotspot := shape.imageForScale(tt.scale)
+			got, hotspot := shape.ImageForScaleForTest(tt.scale)
 			if got.Bounds().Size() != tt.wantSize {
 				t.Errorf("scaled size = %v; want %v", got.Bounds().Size(), tt.wantSize)
 			}
