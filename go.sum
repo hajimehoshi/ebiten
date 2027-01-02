@@ -6,6 +6,8 @@ github.com/ebitengine/hideconsole v1.0.0 h1:5J4U0kXF+pv/DhiXt5/lTz0eO5ogJ1iXb8Yj
 github.com/ebitengine/hideconsole v1.0.0/go.mod h1:hTTBTvVYWKBuxPr7peweneWdkUwEuHuB3C1R/ielR1A=
 github.com/ebitengine/media v0.0.0-20270102125233-fc0119d44b29 h1:lJOkJUrm9FD45hCusnm1TJMqDiIq7SEm+iCnfdVLgQw=
 github.com/ebitengine/media v0.0.0-20270102125233-fc0119d44b29/go.mod h1:g2cQmv0ph+BV79dpRewiysPXxVAxmWjouQCcCnm3Qvk=
+github.com/ebitengine/media v0.0.0-20270102134849-f1195ab4194a h1:ohq+wpRAM9Vr9bgienMOtCYsXzQr3BBzcXmXQopYLNM=
+github.com/ebitengine/media v0.0.0-20270102134849-f1195ab4194a/go.mod h1:g2cQmv0ph+BV79dpRewiysPXxVAxmWjouQCcCnm3Qvk=
 github.com/ebitengine/oto/v3 v3.5.1 h1:7gL5DxxSQp8S1Me2jDSp+gSAyondYxpjM5RPBBqLT0c=
 github.com/ebitengine/oto/v3 v3.5.1/go.mod h1:Elkm7yzTRns3w2efvibzVOoQ65YOwmec9a76dCiK10o=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=

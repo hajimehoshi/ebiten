@@ -94,9 +94,10 @@ func newStream(d media.Decoder, seekable bool, f32 bool) (*Stream, error) {
 		frameSize = frameSizeF32
 	}
 
-	totalSamples := max(info.Samples, 0)
-	var length int64
-	if totalSamples > 0 {
+	totalSamples := int64(-1)
+	length := int64(-1)
+	if info.Samples >= 0 {
+		totalSamples = info.Samples
 		var ok bool
 		length, ok = mathutil.Mul(totalSamples, frameSize)
 		if !ok {
@@ -231,7 +232,7 @@ func (s *Stream) Seek(offset int64, whence int) (int64, error) {
 	case io.SeekCurrent:
 		base = s.pos
 	case io.SeekEnd:
-		if s.totalSamples <= 0 {
+		if s.totalSamples < 0 {
 			return 0, errors.New("mediastream: cannot seek from end with unknown stream length")
 		}
 		base = s.length
@@ -245,7 +246,7 @@ func (s *Stream) Seek(offset int64, whence int) (int64, error) {
 	}
 	pos = pos / s.frameSize * s.frameSize
 
-	if s.totalSamples > 0 && pos >= s.length {
+	if s.totalSamples >= 0 && pos >= s.length {
 		s.buf = s.buf[:0]
 		s.bufOff = 0
 		s.pos = pos
@@ -292,7 +293,7 @@ func samplesToDuration(samples int64, sampleRate int) (time.Duration, bool) {
 	return time.Duration(secNS + int64(remNS)), true
 }
 
-// Length returns the total decoded stream length in bytes, or 0 if unknown.
+// Length returns the total decoded stream length in bytes, or -1 if unknown.
 func (s *Stream) Length() int64 {
 	return s.length
 }

@@ -1215,10 +1215,34 @@ func TestDecodePlaceholderDataChunkSizeSeekUnsupported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := s.Length(); got != -1 {
+		t.Errorf("Length(): got %d, want -1", got)
+	}
 	for _, whence := range []int{io.SeekStart, io.SeekCurrent, io.SeekEnd} {
 		if _, err := s.Seek(0, whence); !errors.Is(err, errors.ErrUnsupported) {
 			t.Errorf("Seek(0, %d): got %v, want an error wrapping errors.ErrUnsupported", whence, err)
 		}
+	}
+}
+
+func TestDecodeEmptySeekableWAV(t *testing.T) {
+	src := pcmWavFile(2, 16, nil)
+	for _, decode := range wavDecoders {
+		t.Run(decode.name, func(t *testing.T) {
+			s, err := decode.f(bytes.NewReader(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Length(); got != 0 {
+				t.Errorf("Length(): got %d, want 0", got)
+			}
+			if pos, err := s.Seek(0, io.SeekEnd); err != nil || pos != 0 {
+				t.Errorf("Seek(0, io.SeekEnd): got (%d, %v), want (0, nil)", pos, err)
+			}
+			if n, err := s.Read(make([]byte, 8)); n != 0 || !errors.Is(err, io.EOF) {
+				t.Errorf("Read: got (%d, %v), want (0, io.EOF)", n, err)
+			}
+		})
 	}
 }
 

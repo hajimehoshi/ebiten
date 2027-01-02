@@ -16,7 +16,6 @@
 package wav
 
 import (
-	"errors"
 	"fmt"
 	"io"
 
@@ -198,10 +197,8 @@ func decode(src io.Reader, bitDepthInBytes int) (*Stream, error) {
 	if seekable {
 		for _, info := range dec.Streams() {
 			if info.Type == media.MediaTypeAudio {
-				if info.Samples <= 0 {
-					if err := dec.Seek(0); errors.Is(err, media.ErrSeekNotSupported) {
-						seekable = false
-					}
+				if info.Samples < 0 {
+					seekable = false
 				}
 				break
 			}
@@ -220,9 +217,6 @@ func decode(src io.Reader, bitDepthInBytes int) (*Stream, error) {
 		return nil, err
 	}
 	size := ms.Length()
-	if size == 0 && !seekable {
-		size = -1
-	}
 	return &Stream{
 		inner:          ms,
 		size:           size,

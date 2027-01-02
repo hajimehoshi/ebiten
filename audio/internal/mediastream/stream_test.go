@@ -149,7 +149,7 @@ func TestNewValidation(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "NegativeSamplesTreatedAsZero",
+			name: "NegativeSamplesUnknownLength",
 			dec: &mockDecoder{
 				streams: []media.StreamInfo{
 					{
@@ -157,7 +157,8 @@ func TestNewValidation(t *testing.T) {
 						Type:       media.MediaTypeAudio,
 						SampleRate: 44100,
 						Channels:   2,
-						Samples:    -10,
+						Samples:    -1,
+						Duration:   -1,
 					},
 				},
 			},
@@ -169,11 +170,15 @@ func TestNewValidation(t *testing.T) {
 			if (err != nil) != tc.wantErr {
 				t.Errorf("NewI16: err = %v, wantErr = %t", err, tc.wantErr)
 			}
-			if !tc.wantErr && s.Length() != 0 {
-				t.Errorf("Length() = %d, want 0", s.Length())
+			if !tc.wantErr && s.Length() != -1 {
+				t.Errorf("NewI16 Length() = %d, want -1", s.Length())
 			}
-			if _, err := mediastream.NewF32(tc.dec, true); (err != nil) != tc.wantErr {
+			sf, err := mediastream.NewF32(tc.dec, true)
+			if (err != nil) != tc.wantErr {
 				t.Errorf("NewF32: err = %v, wantErr = %t", err, tc.wantErr)
+			}
+			if !tc.wantErr && sf.Length() != -1 {
+				t.Errorf("NewF32 Length() = %d, want -1", sf.Length())
 			}
 		})
 	}
@@ -713,6 +718,65 @@ func TestSeekBehavior(t *testing.T) {
 		buf := make([]byte, 4)
 		if n, err := s.Read(buf); err != nil || n != 4 {
 			t.Errorf("Read after seek back = (%d, %v), want (4, nil)", n, err)
+		}
+	})
+
+	t.Run("UnknownLengthSeekEnd", func(t *testing.T) {
+		dec := &mockDecoder{
+			streams: []media.StreamInfo{
+				{
+					Index:      0,
+					Type:       media.MediaTypeAudio,
+					SampleRate: 44100,
+					Channels:   2,
+					Samples:    -1,
+					Duration:   -1,
+				},
+			},
+		}
+		s, err := mediastream.NewF32(dec, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Length(); got != -1 {
+			t.Errorf("Length() = %d, want -1", got)
+		}
+		if _, err := s.Seek(0, io.SeekEnd); err == nil {
+			t.Error("Seek(0, io.SeekEnd): got nil error, want error")
+		}
+	})
+
+	t.Run("EmptyStream", func(t *testing.T) {
+		dec := &mockDecoder{
+			streams: []media.StreamInfo{
+				{
+					Index:      0,
+					Type:       media.MediaTypeAudio,
+					SampleRate: 44100,
+					Channels:   2,
+					Samples:    0,
+					Duration:   0,
+				},
+			},
+		}
+		s, err := mediastream.NewF32(dec, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Length(); got != 0 {
+			t.Errorf("Length() = %d, want 0", got)
+		}
+		if n, err := s.Read(make([]byte, 8)); n != 0 || !errors.Is(err, io.EOF) {
+			t.Errorf("Read at 0 = (%d, %v), want (0, io.EOF)", n, err)
+		}
+		if pos, err := s.Seek(0, io.SeekEnd); err != nil || pos != 0 {
+			t.Errorf("Seek(0, io.SeekEnd) = (%d, %v), want (0, nil)", pos, err)
+		}
+		if pos, err := s.Seek(8, io.SeekStart); err != nil || pos != 8 {
+			t.Errorf("Seek(8, io.SeekStart) = (%d, %v), want (8, nil)", pos, err)
+		}
+		if n, err := s.Read(make([]byte, 8)); n != 0 || !errors.Is(err, io.EOF) {
+			t.Errorf("Read at 8 = (%d, %v), want (0, io.EOF)", n, err)
 		}
 	})
 }
