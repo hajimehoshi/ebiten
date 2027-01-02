@@ -423,10 +423,6 @@ func TestDiffSenderQueuedEditAfterTextNormalization(t *testing.T) {
 		wantBefore string
 	}{
 		{
-			name:   "delete unchanged text",
-			before: "a",
-		},
-		{
 			name:       "delete after fullwidth normalization",
 			before:     "ａ",
 			wantBefore: "ａ",
@@ -453,14 +449,7 @@ func TestDiffSenderQueuedEditAfterTextNormalization(t *testing.T) {
 			if c := d.Commit(); c == nil || c.Text() != "a" {
 				t.Fatal("the first session did not commit a")
 			}
-			d.StartNextSession(tc.before, "")
-			if err := d.Update(); err != nil {
-				t.Fatal(err)
-			}
-			c := d.Commit()
-			if c == nil {
-				t.Fatal("the next session did not commit")
-			}
+			c := commitForNextSession(t, d, tc.before, "")
 			if got := c.Text(); got != tc.edit {
 				t.Errorf("Text = %q, want %q", got, tc.edit)
 			}

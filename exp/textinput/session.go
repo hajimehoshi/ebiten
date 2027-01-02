@@ -212,16 +212,14 @@ func (s *session) drain() error {
 				}
 				// The receiving session may have different surrounding text from the
 				// previous session, so a relative offset can also split a UTF-8 rune.
-				if replStart != preLen || replEnd != preLen {
-					isRuneBoundary := func(offset int) bool {
-						if offset < preLen {
-							return utf8.RuneStart(s.textBeforeCaret[offset])
-						}
-						return offset == total || utf8.RuneStart(s.textAfterCaret[offset-preLen])
+				isRuneBoundary := func(offset int) bool {
+					if offset < preLen {
+						return utf8.RuneStart(s.textBeforeCaret[offset])
 					}
-					if !isRuneBoundary(replStart) || !isRuneBoundary(replEnd) {
-						replStart, replEnd = preLen, preLen
-					}
+					return offset == total || utf8.RuneStart(s.textAfterCaret[offset-preLen])
+				}
+				if !isRuneBoundary(replStart) || !isRuneBoundary(replEnd) {
+					replStart, replEnd = preLen, preLen
 				}
 				s.commitKind = st.CommitKind
 				s.commit = Commit{
