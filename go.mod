@@ -6,6 +6,7 @@ require (
 	github.com/ebitengine/debugui v0.3.1
 	github.com/ebitengine/gomobile v0.0.0-20260820040257-d11f821a26a6
 	github.com/ebitengine/hideconsole v1.0.0
+	github.com/ebitengine/media v0.0.0-20270102125233-fc0119d44b29
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/ebitengine/purego v0.11.3
 	github.com/gen2brain/mpeg v0.7.0

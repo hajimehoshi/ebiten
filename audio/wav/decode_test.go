@@ -106,8 +106,8 @@ func TestDecodeInvalidHugeChunkSize(t *testing.T) {
 	buf = binary.LittleEndian.AppendUint16(buf, 1)
 	buf = binary.LittleEndian.AppendUint16(buf, 1)
 	buf = binary.LittleEndian.AppendUint32(buf, 8000)
-	buf = binary.LittleEndian.AppendUint32(buf, 8000)
-	buf = binary.LittleEndian.AppendUint16(buf, 1)
+	buf = binary.LittleEndian.AppendUint32(buf, 16000)
+	buf = binary.LittleEndian.AppendUint16(buf, 2)
 	buf = binary.LittleEndian.AppendUint16(buf, 16)
 
 	if _, err := wav.DecodeWithoutResampling(bytes.NewReader(buf)); err == nil {
@@ -176,8 +176,8 @@ func TestDecodeValid(t *testing.T) {
 	buf = binary.LittleEndian.AppendUint16(buf, 1)
 	buf = binary.LittleEndian.AppendUint16(buf, 1)
 	buf = binary.LittleEndian.AppendUint32(buf, 8000)
-	buf = binary.LittleEndian.AppendUint32(buf, 8000)
-	buf = binary.LittleEndian.AppendUint16(buf, 1)
+	buf = binary.LittleEndian.AppendUint32(buf, 16000)
+	buf = binary.LittleEndian.AppendUint16(buf, 2)
 	buf = binary.LittleEndian.AppendUint16(buf, 16)
 	buf = append(buf, "data"...)
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(data)))
@@ -520,6 +520,53 @@ func TestDecodeSeekOutOfRangeLeavesStreamIntact(t *testing.T) {
 			}
 		})
 	}
+
+	for _, tc := range []struct {
+		name    string
+		offset  int64
+		whence  int
+		wantPos int64
+	}{
+		{
+			name:    "SeekStartPastEnd",
+			offset:  size + 10,
+			whence:  io.SeekStart,
+			wantPos: (size + 10) / 4 * 4,
+		},
+		{
+			name:    "SeekEndPastEnd",
+			offset:  10,
+			whence:  io.SeekEnd,
+			wantPos: (size + 10) / 4 * 4,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := wav.DecodeWithoutResampling(bytes.NewReader(buf))
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotPos, err := s.Seek(tc.offset, tc.whence)
+			if err != nil {
+				t.Fatalf("Seek(%d, %d): %v", tc.offset, tc.whence, err)
+			}
+			if gotPos != tc.wantPos {
+				t.Errorf("Seek(%d, %d): got %d, want %d", tc.offset, tc.whence, gotPos, tc.wantPos)
+			}
+			if n, err := s.Read(make([]byte, 8)); n != 0 || !errors.Is(err, io.EOF) {
+				t.Errorf("Read past end: got (%d, %v), want (0, io.EOF)", n, err)
+			}
+			if _, err := s.Seek(pos, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			b := make([]byte, 8)
+			if _, err := io.ReadFull(s, b); err != nil {
+				t.Fatal(err)
+			}
+			if want := data[pos : pos+len(b)]; !bytes.Equal(b, want) {
+				t.Errorf("Read after seeking back: got %#x, want %#x", b, want)
+			}
+		})
+	}
 }
 
 func TestDecodeInvalidSampleRate(t *testing.T) {
@@ -761,8 +808,9 @@ func TestDecodePartialFrame(t *testing.T) {
 }
 
 func TestDecodeDataChunkBeforeFmtChunk(t *testing.T) {
+	data := []byte{1, 2, 3, 4}
 	var body []byte
-	body = appendChunk(body, "data", []byte{1, 2, 3, 4})
+	body = appendChunk(body, "data", data)
 	body = appendChunk(body, "fmt ", stereoI16FmtChunkData(testSampleRate))
 
 	buf := []byte("RIFF")
@@ -770,9 +818,25 @@ func TestDecodeDataChunkBeforeFmtChunk(t *testing.T) {
 	buf = append(buf, "WAVE"...)
 	buf = append(buf, body...)
 
-	if _, err := wav.DecodeWithoutResampling(bytes.NewReader(buf)); err == nil {
-		t.Errorf("DecodeWithoutResampling: got no error, want an error")
-	}
+	t.Run("Seekable", func(t *testing.T) {
+		s, err := wav.DecodeWithoutResampling(bytes.NewReader(buf))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, data) {
+			t.Errorf("data: got %v, want %v", got, data)
+		}
+	})
+
+	t.Run("NonSeekable", func(t *testing.T) {
+		if _, err := wav.DecodeWithoutResampling(struct{ io.Reader }{bytes.NewReader(buf)}); err == nil {
+			t.Errorf("DecodeWithoutResampling: got no error, want an error")
+		}
+	})
 }
 
 // shortReader is an io.Reader that returns at most maxN bytes for each Read.
@@ -1112,23 +1176,30 @@ func TestDecodePlaceholderDataChunkSizeSourceErrorWithData(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var beforeErr []byte
 	buf := make([]byte, 64)
-	n, err := s.Read(buf)
-	if !errors.Is(err, errSourceRead) {
-		t.Errorf("Read: got error %v, want %v", err, errSourceRead)
+	for {
+		n, err := s.Read(buf)
+		beforeErr = append(beforeErr, buf[:n]...)
+		if err != nil {
+			if !errors.Is(err, errSourceRead) {
+				t.Errorf("Read: got error %v, want %v", err, errSourceRead)
+			}
+			break
+		}
 	}
-	if got, want := n, 3*4; got != want {
-		t.Errorf("Read: got %d bytes, want %d", got, want)
+	if got, want := len(beforeErr), 3*4; got != want {
+		t.Errorf("Read before error: got %d bytes, want %d", got, want)
 	}
-	if got, want := buf[:n], data[:n]; !bytes.Equal(got, want) {
-		t.Errorf("Read: got %v, want %v", got, want)
+	if got, want := beforeErr, data[:3*4]; !bytes.Equal(got, want) {
+		t.Errorf("Read before error: got %v, want %v", got, want)
 	}
 
 	rest, err := io.ReadAll(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := append(buf[:n:n], rest...), data[:len(data)/4*4]; !bytes.Equal(got, want) {
+	if got, want := append(beforeErr, rest...), data[:len(data)/4*4]; !bytes.Equal(got, want) {
 		t.Errorf("decoded %d bytes, want %d bytes", len(got), len(want))
 	}
 }
@@ -1582,7 +1653,7 @@ func TestSeekEOFSourceError(t *testing.T) {
 			}
 			sentinel := errors.New("source seek failed")
 			src.err = sentinel
-			for _, pos := range []int64{s.Length(), s.Length() + 32, 1 << 40} {
+			for _, pos := range []int64{0, 64, s.Length() - 8} {
 				if _, err := s.Seek(pos, io.SeekStart); !errors.Is(err, sentinel) {
 					t.Errorf("Seek(%d, SeekStart): got %v, want source error", pos, err)
 				}
@@ -1781,5 +1852,94 @@ func TestResampledNonSeeker(t *testing.T) {
 	}
 	if !bytes.Equal(append(prefix, rest...), want) {
 		t.Error("failed seeks changed the decoded stream")
+	}
+}
+
+func TestDecodeFloat32WAV(t *testing.T) {
+	samples := []float32{-1.0, -0.5, 0.0, 0.25, 0.5, 1.0}
+	var data []byte
+	for _, v := range samples {
+		data = binary.LittleEndian.AppendUint32(data, math.Float32bits(v))
+	}
+
+	var fmtData []byte
+	fmtData = binary.LittleEndian.AppendUint16(fmtData, 3) // WAVE_FORMAT_IEEE_FLOAT
+	fmtData = binary.LittleEndian.AppendUint16(fmtData, 2)
+	fmtData = binary.LittleEndian.AppendUint32(fmtData, testSampleRate)
+	fmtData = binary.LittleEndian.AppendUint32(fmtData, testSampleRate*8)
+	fmtData = binary.LittleEndian.AppendUint16(fmtData, 8)
+	fmtData = binary.LittleEndian.AppendUint16(fmtData, 32)
+	src := wavFileWithFmtData(fmtData, data)
+
+	t.Run("DecodeF32", func(t *testing.T) {
+		s, err := wav.DecodeF32(bytes.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := s.Length(), int64(len(data)); got != want {
+			t.Errorf("Length() = %d, want %d", got, want)
+		}
+		got, err := io.ReadAll(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, data) {
+			t.Errorf("data: got %x, want %x", got, data)
+		}
+	})
+
+	t.Run("DecodeWithoutResampling", func(t *testing.T) {
+		s, err := wav.DecodeWithoutResampling(bytes.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := s.Length(), int64(len(samples)*2); got != want {
+			t.Errorf("Length() = %d, want %d", got, want)
+		}
+		got, err := io.ReadAll(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantVals := []int16{-32768, -16384, 0, 8192, 16384, 32767}
+		var want []byte
+		for _, v := range wantVals {
+			want = binary.LittleEndian.AppendUint16(want, uint16(v))
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("data: got %x, want %x", got, want)
+		}
+	})
+}
+
+func TestSeekSampleAccurate44100(t *testing.T) {
+	const totalSamples = 2000
+	data := make([]byte, totalSamples*4)
+	for i := range totalSamples {
+		binary.LittleEndian.PutUint16(data[i*4:], uint16(int16(i)))
+		binary.LittleEndian.PutUint16(data[i*4+2:], uint16(int16(-i)))
+	}
+	src := pcmWavFile(2, 16, data)
+
+	s, err := wav.DecodeWithoutResampling(bytes.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sampleIdx := range []int64{0, 1, 2, 3, 7, 13, 44, 441, 999, 1024, 1500, totalSamples - 1} {
+		byteOff := sampleIdx * 4
+		pos, err := s.Seek(byteOff, io.SeekStart)
+		if err != nil {
+			t.Fatalf("Seek(%d): %v", byteOff, err)
+		}
+		if pos != byteOff {
+			t.Errorf("Seek(%d) = %d, want %d", byteOff, pos, byteOff)
+		}
+		var buf [4]byte
+		if _, err := io.ReadFull(s, buf[:]); err != nil {
+			t.Fatalf("Read at sample %d: %v", sampleIdx, err)
+		}
+		if want := data[byteOff : byteOff+4]; !bytes.Equal(buf[:], want) {
+			t.Errorf("sample %d: got %x, want %x", sampleIdx, buf[:], want)
+		}
 	}
 }
