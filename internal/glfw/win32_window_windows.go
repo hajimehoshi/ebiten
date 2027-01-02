@@ -2128,6 +2128,14 @@ func (w *Window) platformSetWindowMonitor(monitor *Monitor, xpos, ypos, width, h
 			flags); err != nil {
 			return err
 		}
+
+		// If an icon is set while the window is fullscreen and has no title bar, the title bar doesn't
+		// show it after leaving the fullscreen mode (#1587). Send the current icons again.
+		// Clear each icon first, as sending the same icon again doesn't update the title bar.
+		for _, t := range []_WPARAM{_ICON_BIG, _ICON_SMALL} {
+			icon := _SendMessageW(w.platform.handle, _WM_SETICON, t, 0)
+			_SendMessageW(w.platform.handle, _WM_SETICON, t, _LPARAM(icon))
+		}
 	}
 
 	return nil
