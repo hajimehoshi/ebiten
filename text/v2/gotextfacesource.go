@@ -394,6 +394,7 @@ type GoTextFaceSource struct {
 	bidiLevelsBuf  []bidi.Level
 	visualOrderBuf []int
 	inputsBuf      []shaping.Input
+	runeToByteBuf  []int
 
 	bitmapSizesResult []font.BitmapSize
 	bitmapSizesOnce   sync.Once
@@ -953,25 +954,34 @@ func appendChunksVisualOrder(dstOrder []int, levelsBuf []bidi.Level, chunks []ch
 func (g *GoTextFaceSource) buildGlyphs(outputs []shaping.Output, text string, face *GoTextFace) []goTextGlyph {
 	bm := g.applyFaceState(face)
 
-	var indices []int
+	// Rune index → byte index, plus a final entry at len(text).
+	g.runeToByteBuf = g.runeToByteBuf[:0]
 	for i := range text {
-		indices = append(indices, i)
+		g.runeToByteBuf = append(g.runeToByteBuf, i)
 	}
-	indices = append(indices, len(text))
+	g.runeToByteBuf = append(g.runeToByteBuf, len(text))
 
 	variations := face.variations.key
 
-	// Snapshot the variations slice once; every glyphRenderData built
-	// in this call shares the same underlying copy. The user-facing
-	// face.variations may be changed by a later SetVariation, so each
-	// buildGlyphs call needs its own copy, but all glyphs within one
-	// call can safely point at the same snapshot.
-	variationsSnapshot := slices.Clone(face.variations.values())
+	// variationsSnapshot is a copy of the face's variations, as a later
+	// SetVariation may change them. It is made when the first
+	// glyphRenderData is built, and every glyphRenderData built in this
+	// call shares it.
+	var variationsSnapshot []font.Variation
 
-	var gs []goTextGlyph
-	for _, out := range outputs {
+	var count int
+	for i := range outputs {
+		count += len(outputs[i].Glyphs)
+	}
+
+	gs := make([]goTextGlyph, 0, count)
+	for i := range outputs {
+		out := &outputs[i]
 		sideways := out.Direction.IsSideways()
-		for _, gl := range out.Glyphs {
+		for j := range out.Glyphs {
+			// outputs is never modified once shaped, so the result can
+			// point into it.
+			gl := &out.Glyphs[j]
 			if g.renderDataCache == nil {
 				g.renderDataCache = newCache[glyphRenderDataCacheKey, *glyphRenderData](512)
 			}
@@ -988,13 +998,16 @@ func (g *GoTextFaceSource) buildGlyphs(outputs []shaping.Output, text string, fa
 				renderKey.sidewaysYOffset = gl.YOffset
 			}
 			render := g.renderDataCache.getOrCreate(renderKey, func() (*glyphRenderData, bool) {
+				if variationsSnapshot == nil {
+					variationsSnapshot = slices.Clone(face.variations.values())
+				}
 				return g.buildRenderData(gl, out.Size, sideways, variationsSnapshot, variations, bm)
 			})
 
 			gs = append(gs, goTextGlyph{
-				shapingGlyph: &gl,
-				startIndex:   indices[gl.TextIndex()],
-				endIndex:     indices[gl.TextIndex()+gl.RunesCount()],
+				shapingGlyph: gl,
+				startIndex:   g.runeToByteBuf[gl.TextIndex()],
+				endIndex:     g.runeToByteBuf[gl.TextIndex()+gl.RunesCount()],
 				render:       render,
 			})
 		}
@@ -1013,7 +1026,7 @@ func (g *GoTextFaceSource) buildGlyphs(outputs []shaping.Output, text string, fa
 // realize step finds a usable bitmap entry for the glyph.
 //
 // The caller must hold g.shapeMu.
-func (g *GoTextFaceSource) buildRenderData(gl shaping.Glyph, size fixed.Int26_6, sideways bool, variations []font.Variation, variationsString string, bm faceBitmapState) (*glyphRenderData, bool) {
+func (g *GoTextFaceSource) buildRenderData(gl *shaping.Glyph, size fixed.Int26_6, sideways bool, variations []font.Variation, variationsString string, bm faceBitmapState) (*glyphRenderData, bool) {
 	useBitmap := bm.useBitmap
 	if useBitmap && !bm.exact {
 		// At a size without a pixel-perfect strike, decide per glyph
@@ -1070,8 +1083,8 @@ func (g *GoTextFaceSource) buildRenderData(gl shaping.Glyph, size fixed.Int26_6,
 		return nil, true
 	}
 
-	// variations is a caller-owned snapshot — taken by buildGlyphs
-	// once per call and shared across every glyph it builds. Storing
+	// variations is a caller-owned snapshot — taken by buildGlyphs at
+	// most once per call and shared across every glyph it builds. Storing
 	// the slice header by value is safe because the caller never
 	// mutates the underlying array.
 	return &glyphRenderData{
