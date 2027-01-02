@@ -77,9 +77,9 @@ func (m *MultiFace) Metrics() Metrics {
 	for i, f := range m.faces {
 		mt1 := f.Metrics()
 		if i == 0 {
-			// Line gaps can be negative, so start from the first face rather than zero.
-			mt.HLineGap = mt1.HLineGap
-			mt.VLineGap = mt1.VLineGap
+			// Some metrics can be negative, so the maxima start from the first face's values.
+			mt = mt1
+			continue
 		}
 		mt.HLineGap = max(mt.HLineGap, mt1.HLineGap)
 		mt.HAscent = max(mt.HAscent, mt1.HAscent)

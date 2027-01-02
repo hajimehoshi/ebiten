@@ -226,3 +226,24 @@ func TestMultiFaceMetricsLineGap(t *testing.T) {
 		})
 	}
 }
+
+type negativeDescentGoXFace struct {
+	testGoXFace
+}
+
+func (f *negativeDescentGoXFace) Metrics() font.Metrics {
+	m := f.testGoXFace.Metrics()
+	m.Descent = fixed.I(-1)
+	return m
+}
+
+func TestMultiFaceMetricsNegativeDescent(t *testing.T) {
+	face := text.NewGoXFace(&negativeDescentGoXFace{})
+	multi, err := text.NewMultiFace(face)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := multi.Metrics().HDescent, -1.0; got != want {
+		t.Errorf("HDescent = %v, want %v", got, want)
+	}
+}
