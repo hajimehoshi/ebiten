@@ -218,8 +218,18 @@ public class EbitenView extends ViewGroup implements InputManager.InputDeviceLis
         this.editText.layout(x, y, x + width, y + height);
     }
 
+    // isSystemBackKey reports whether the key event is the system's Back, not a
+    // gamepad button. Consuming it would hide Back from the activity.
+    private static boolean isSystemBackKey(int keyCode, KeyEvent event) {
+        return keyCode == KeyEvent.KEYCODE_BACK &&
+            (event.getSource() & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD;
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (isSystemBackKey(keyCode, event)) {
+            return super.onKeyDown(keyCode, event);
+        }
         // Ignore key repeat events.
         if (event.getRepeatCount() > 0) {
             return super.onKeyDown(keyCode, event);
@@ -230,6 +240,9 @@ public class EbitenView extends ViewGroup implements InputManager.InputDeviceLis
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (isSystemBackKey(keyCode, event)) {
+            return super.onKeyUp(keyCode, event);
+        }
         Ebitenmobileview.onKeyUpOnAndroid(keyCode, event.getSource(), event.getDeviceId(), event.getMetaState());
         return true;
     }

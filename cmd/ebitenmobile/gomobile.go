@@ -70,9 +70,7 @@ func removeAll(path string) error {
 	if buildX || buildN {
 		fmt.Printf("rm -rf %s\n", path)
 	}
-	if buildN {
-		return nil
-	}
+	// prepareGomobileCommands creates the temporary directory even for a dry run.
 	return os.RemoveAll(path)
 }
 

@@ -15,10 +15,36 @@
 package glfw_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/hajimehoshi/ebiten/v2/internal/glfw"
 )
+
+func TestTransparentCursorPixels(t *testing.T) {
+	t.Parallel()
+
+	img := &glfw.Image{Width: 17, Height: 2, Pixels: bytes.Repeat([]byte{1, 2, 3, 0}, 17*2)}
+	dst := bytes.Repeat([]byte{0xff}, len(img.Pixels))
+	mask := glfw.WriteIconPixels(dst, img)
+	if want := []byte{0xff, 0xff, 0x80, 0, 0xff, 0xff, 0x80, 0}; !bytes.Equal(mask, want) {
+		t.Errorf("AND mask = % x; want % x", mask, want)
+	}
+	if !bytes.Equal(dst, make([]byte, len(dst))) {
+		t.Error("transparent cursor has nonzero XOR pixels")
+	}
+
+	// Only the first pixel of the second row has nonzero alpha.
+	i := 4 * img.Width
+	img.Pixels[i+3] = 128
+	mask = glfw.WriteIconPixels(dst, img)
+	if want := []byte{0xff, 0xff, 0x80, 0, 0x7f, 0xff, 0x80, 0}; !bytes.Equal(mask, want) {
+		t.Errorf("AND mask = % x; want % x", mask, want)
+	}
+	if got, want := dst[i:i+4], []byte{3, 2, 1, 128}; !bytes.Equal(got, want) {
+		t.Errorf("BGRA pixel = %v; want %v", got, want)
+	}
+}
 
 func TestWheelScrollAmount(t *testing.T) {
 	for _, tt := range []struct {

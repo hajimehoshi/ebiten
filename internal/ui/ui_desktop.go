@@ -36,7 +36,7 @@ type uiBackend interface {
 	run(game Game, options *RunOptions) error
 	readInputState(inputState *InputState)
 	updateInputStateForFrame(deviceScaleFactor float64) error
-	updateIconIfNeeded() error
+	updateWindowImagesIfNeeded(deviceScaleFactor float64) error
 	IsFocused() bool
 	IsFullscreen() bool
 	SetFullscreen(fullscreen bool)
@@ -89,6 +89,8 @@ type userInterfaceImpl struct {
 	runnableOnUnfocused atomic.Bool
 	fpsMode             atomic.Int32
 	cursorShape         atomic.Int32
+	customCursorShape   atomic.Pointer[CustomCursorShape]
+	cursorFramePending  atomic.Bool
 
 	requestedMonitor windowSetting[*Monitor]
 	initFullscreen   atomic.Bool
@@ -226,8 +228,11 @@ func (u *UserInterface) updateInputStateForFrame(deviceScaleFactor float64) erro
 	return u.runningBackend().updateInputStateForFrame(deviceScaleFactor)
 }
 
-func (u *UserInterface) updateIconIfNeeded() error {
-	return u.runningBackend().updateIconIfNeeded()
+func (u *UserInterface) updateWindowImagesIfNeeded(deviceScaleFactor float64) error {
+	// Clear this before the backend reads the request so a change during
+	// application can wake the next frame.
+	u.cursorFramePending.Store(false)
+	return u.runningBackend().updateWindowImagesIfNeeded(deviceScaleFactor)
 }
 
 func (u *UserInterface) IsFocused() bool {
@@ -342,6 +347,17 @@ func (u *UserInterface) SetCursorShape(shape CursorShape) {
 		return
 	}
 	b.applyCursorShape()
+}
+
+func (u *UserInterface) SetCustomCursorShape(shape *CustomCursorShape) {
+	if u.isTerminated() || u.customCursorShape.Swap(shape) == shape {
+		return
+	}
+
+	// Posting an event for every change can exhaust the Windows message queue.
+	if b := u.runningBackend(); b != nil && !u.cursorFramePending.Swap(true) {
+		b.ScheduleFrame()
+	}
 }
 
 func (u *UserInterface) Window() Window {

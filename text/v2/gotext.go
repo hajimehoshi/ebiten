@@ -305,6 +305,11 @@ func (im *goTextLineImager) glyphImage(index int) *ebiten.Image {
 		variations: im.variations,
 		sideways:   rd.sideways,
 	}
+	if rd.sideways {
+		// Equal subpixel offsets can still produce different images when
+		// the sideways outline has a different shaping offset.
+		key.sidewaysYOffset = rd.yOffset
+	}
 	subpixelOffset := args.subpixelOffset
 	return im.source.getOrCreateGlyphImage(im.size, im.variationCount, key, func() (*ebiten.Image, bool) {
 		if bm := rd.bitmap(); bm != nil {

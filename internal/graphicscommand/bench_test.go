@@ -118,3 +118,53 @@ func readPixelsAsyncAndWait(b *testing.B, img *graphicscommand.Image, args []gra
 		}
 	}
 }
+
+// drawDriver accepts draws and does nothing with them.
+type drawDriver struct{ frameDriver }
+
+func (*drawDriver) SetVertices([]float32, []uint32) error { return nil }
+
+func (*drawDriver) DrawTriangles(graphicsdriver.ImageID, [graphics.ShaderSrcImageCount]graphicsdriver.ImageID, graphicsdriver.ShaderID, []graphicsdriver.DstRegion, int, graphicsdriver.Blend, []uint32) error {
+	return nil
+}
+
+// newDrawer returns a function that records one draw of the given number of
+// vertices with the manager.
+func newDrawer(tb testing.TB, manager *graphicscommand.CommandQueueManagerForTesting, vertexCount int) func() {
+	// With vsync on, a presenting flush completes before it returns.
+	graphicscommand.SetVsyncEnabled(true)
+	dst := graphicscommand.NewImage(16, 16, false, "")
+	src := graphicscommand.NewImage(16, 16, false, "")
+	tb.Cleanup(func() {
+		dst.Dispose()
+		src.Dispose()
+	})
+	if err := graphicscommand.FlushCommands(ui.Get().GraphicsDriverForTesting(), graphicsdriver.FlushModeIntermediate); err != nil {
+		tb.Fatal(err)
+	}
+	vertices := make([]float32, vertexCount*graphics.VertexFloatCount)
+	indices := make([]uint32, vertexCount)
+	for i := range indices {
+		indices[i] = uint32(i)
+	}
+	return func() {
+		graphicscommand.EnqueueDrawTrianglesForTesting(manager, dst, [graphics.ShaderSrcImageCount]*graphicscommand.Image{src}, vertices, indices, graphicsdriver.BlendSourceOver, image.Rect(0, 0, 16, 16), [graphics.ShaderSrcImageCount]image.Rectangle{image.Rect(0, 0, 16, 16)}, nearestFilterShader, nil)
+	}
+}
+
+func BenchmarkMergedDraws(b *testing.B) {
+	var manager graphicscommand.CommandQueueManagerForTesting
+	var driver drawDriver
+	draw := newDrawer(b, &manager, 3)
+	b.ReportAllocs()
+	for b.Loop() {
+		// Drop the pooled queues, so that each frame starts with empty buffers.
+		manager = graphicscommand.CommandQueueManagerForTesting{}
+		for range 1000 {
+			draw()
+		}
+		if err := manager.FlushForTesting(&driver, graphicsdriver.FlushModePresent); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

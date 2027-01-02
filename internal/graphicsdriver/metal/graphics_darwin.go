@@ -888,11 +888,12 @@ func (g *Graphics) MaxImageSize() int {
 	return g.maxImageSize
 }
 
+func (g *Graphics) SupportsAsyncShaderCompilation() bool {
+	return true
+}
+
 func (g *Graphics) NewShader(program *shaderir.Program) (graphicsdriver.Shader, error) {
-	s, err := newShader(g.genNextShaderID(), g, g.view.getMTLDevice(), program)
-	if err != nil {
-		return nil, err
-	}
+	s := newShader(g.genNextShaderID(), g, g.view.getMTLDevice(), program)
 	g.addShader(s)
 	return s, nil
 }

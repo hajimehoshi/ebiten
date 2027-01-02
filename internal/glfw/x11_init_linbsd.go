@@ -966,7 +966,9 @@ func getSystemContentScale() (xscale, yscale float32) {
 // modes.
 func createHiddenCursor() _XID {
 	pixels := make([]byte, 16*16*4)
-	return createCursorX11(&Image{Width: 16, Height: 16, Pixels: pixels}, 0, 0)
+	cursor, _ := createCursorX11(&Image{Width: 16, Height: 16, Pixels: pixels}, 0, 0)
+
+	return cursor
 }
 
 // createHelperWindow creates a helper window for IPC.
@@ -1079,14 +1081,14 @@ func inputErrorX11(err error, message string, code int) error {
 
 // createCursorX11 creates a native cursor object from the specified image and
 // hotspot.
-func createCursorX11(image *Image, xhot, yhot int) _XID {
+func createCursorX11(image *Image, xhot, yhot int) (_XID, error) {
 	if _glfw.platformWindow.xcursor.handle == 0 {
-		return _None
+		return _None, ErrAPIUnavailable
 	}
 
 	nativePtr := _glfw.platformWindow.xcursor.ImageCreate(int32(image.Width), int32(image.Height))
 	if nativePtr == 0 {
-		return _None
+		return _None, ErrOutOfMemory
 	}
 	native := (*_XcursorImage)(unsafe.Pointer(nativePtr))
 
@@ -1108,7 +1110,11 @@ func createCursorX11(image *Image, xhot, yhot int) _XID {
 	cursor := _glfw.platformWindow.xcursor.ImageLoadCursor(_glfw.platformWindow.display, nativePtr)
 	_glfw.platformWindow.xcursor.ImageDestroy(nativePtr)
 
-	return cursor
+	if cursor == _None {
+		return _None, fmt.Errorf("%w: x11: failed to create cursor", ErrFormatUnavailable)
+	}
+
+	return cursor, nil
 }
 
 func platformInit() error {

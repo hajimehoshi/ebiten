@@ -464,6 +464,7 @@ var (
 
 	// NSImage / NSBitmapImageRep selectors
 	sel_initWithSize                                                                                                                                        = objc.RegisterName("initWithSize:")
+	sel_setSize                                                                                                                                             = objc.RegisterName("setSize:")
 	sel_addRepresentation                                                                                                                                   = objc.RegisterName("addRepresentation:")
 	sel_initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel = objc.RegisterName("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bitmapFormat:bytesPerRow:bitsPerPixel:")
 	sel_bitmapData                                                                                                                                          = objc.RegisterName("bitmapData")

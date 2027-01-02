@@ -140,13 +140,18 @@ func drainEmptyEvents() {
 // the specified window or the timeout period elapses (ICCCM section 4.2.2).
 func waitForVisibilityNotify(window *Window) bool {
 	var dummy _XEvent
-	timeout := 0.1
+	deadline := time.Now().Add(100 * time.Millisecond)
+	fds := []unix.PollFd{{Fd: int32(xConnectionNumber(_glfw.platformWindow.display)), Events: unix.POLLIN}}
 
 	for !xCheckTypedWindowEvent(_glfw.platformWindow.display,
 		window.platform.handle,
 		_VisibilityNotify,
 		&dummy) {
-		if !waitForX11Event(&timeout) {
+		// waitForX11Event returns at once while any event is queued, so it would
+		// spin here on an unrelated one. Wait for more data from the server
+		// instead, up to the deadline.
+		timeout := time.Until(deadline).Seconds()
+		if timeout <= 0 || !waitForData(fds, &timeout) {
 			return false
 		}
 	}
@@ -3265,7 +3270,13 @@ func platformGetKeyScancode(key Key) int {
 	return _glfw.platformWindow.scancodes[key]
 }
 
-func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
+const MaxCursorSize = 0x7fff // XCURSOR_IMAGE_MAX_SIZE
+
+func platformCustomCursorSupported() bool {
+	return _glfw.platformWindow.xcursor.handle != 0
+}
+
+func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, _ float64) error {
 	b := img.Bounds()
 	w := b.Dx()
 	h := b.Dy()
@@ -3279,12 +3290,10 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 		copy(pixels[y*w*4:(y+1)*w*4], img.Pix[src:src+w*4])
 	}
 
-	c.platform.handle = createCursorX11(&Image{Width: w, Height: h, Pixels: pixels}, xhot, yhot)
-	if c.platform.handle == _None {
-		return fmt.Errorf("%w: x11: failed to create cursor", ErrPlatform)
-	}
+	handle, err := createCursorX11(&Image{Width: w, Height: h, Pixels: pixels}, xhot, yhot)
+	c.platform.handle = handle
 
-	return nil
+	return err
 }
 
 func (c *Cursor) platformCreateStandardCursor(shape StandardCursor) error {

@@ -24,6 +24,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -58,6 +59,20 @@ type glfwBackend struct {
 	*UserInterface
 
 	window *glfw.Window
+
+	scheduleFrameMu sync.RWMutex
+
+	// The main thread receives scale changes while the game thread prepares the cursor.
+	windowContentScale atomic.Pointer[float32]
+
+	customCursorSupported bool
+
+	// The game thread tracks the last request, including any fallback to a standard cursor.
+	lastCustomCursorShape *CustomCursorShape
+	lastCustomCursorScale float64
+
+	// customCursor is accessed only on the main thread.
+	customCursor *glfw.Cursor
 
 	lastDeviceScaleFactor float64
 
@@ -470,9 +485,9 @@ func (u *glfwBackend) applyFPSMode() {
 }
 
 func (u *glfwBackend) ScheduleFrame() {
-	// This check can slip past a termination running on the main thread, and then
-	// PostEmptyEvent touches GLFW's state after glfw.Terminate. PostEmptyEvent must stay
-	// harmless in that case.
+	u.scheduleFrameMu.RLock()
+	defer u.scheduleFrameMu.RUnlock()
+
 	if u.isTerminated() {
 		return
 	}
@@ -523,24 +538,12 @@ func (u *glfwBackend) SetCursorMode(mode CursorMode) {
 			return
 		}
 		if mode == CursorModeVisible {
-			if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
+			if err := u.window.SetCursor(u.currentCursor()); err != nil {
 				u.setError(err)
 				return
 			}
 		}
 	}, args{u: u, mode: mode})
-}
-
-func (u *glfwBackend) applyCursorShape() {
-	thread.CallWithArg(u.mainThread, func(u *glfwBackend) {
-		if u.isTerminated() {
-			return
-		}
-		if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
-			u.setError(err)
-			return
-		}
-	}, u)
 }
 
 // createWindow creates a GLFW window.
@@ -613,7 +616,8 @@ func (u *glfwBackend) createWindow() error {
 	if err := u.window.SetInputMode(glfw.CursorMode, driverCursorModeToGLFWCursorMode(u.getInitCursorMode())); err != nil {
 		return err
 	}
-	if err := u.window.SetCursor(glfwSystemCursors[u.getCursorShape()]); err != nil {
+
+	if err := u.window.SetCursor(u.currentCursor()); err != nil {
 		return err
 	}
 	if err := u.window.SetTitle(u.desktopWindow.title.Load()); err != nil {
@@ -748,7 +752,11 @@ func (u *glfwBackend) registerWindowSizeCallback() error {
 // registerWindowContentScaleCallback must be called from the main thread.
 func (u *glfwBackend) registerWindowContentScaleCallback() error {
 	if u.contentScaleCallback == nil {
-		u.contentScaleCallback = func(_ *glfw.Window, _, _ float32) {
+		u.contentScaleCallback = func(_ *glfw.Window, xscale, _ float32) {
+			if xscale > 0 {
+				u.windowContentScale.Store(&xscale)
+			}
+
 			u.layoutSizeCache.invalidate()
 		}
 	}
@@ -971,6 +979,11 @@ func (u *glfwBackend) initOnMainThread(options *RunOptions) (err error) {
 			err = errors.Join(err, u.terminateGLFW())
 		}
 	}()
+
+	u.customCursorSupported, err = glfw.CustomCursorSupported()
+	if err != nil {
+		return err
+	}
 
 	// Center the window on the monitor if the position was not explicitly set.
 	if !options.WindowPositionSet {
@@ -1461,8 +1474,11 @@ func (u *glfwBackend) update() (outsideWidth, outsideHeight float64, screenWidth
 //
 // terminateGLFW must be called from the main thread.
 func (u *glfwBackend) terminateGLFW() error {
-	// Mark termination before destroying GLFW so concurrent APIs stop accessing it.
+	// Wait for in-flight PostEmptyEvent calls and prevent new ones before destroying GLFW.
+	u.scheduleFrameMu.Lock()
 	u.setTerminated()
+	u.scheduleFrameMu.Unlock()
+
 	return glfw.Terminate()
 }
 
@@ -1616,6 +1632,21 @@ func (u *glfwBackend) updateGame() error {
 	return nil
 }
 
+func (u *glfwBackend) updateWindowImagesIfNeeded(deviceScaleFactor float64) error {
+	if update := u.prepareCustomCursor(deviceScaleFactor); update != nil {
+		// Reading pixels from an *ebiten.Image can fail.
+		if err := u.error(); err != nil {
+			return err
+		}
+
+		if err := thread.CallWithArgAndResult(u.mainThread, (*cursorUpdate).apply, update); err != nil {
+			return err
+		}
+	}
+
+	return u.updateIconIfNeeded()
+}
+
 func (u *glfwBackend) updateIconIfNeeded() error {
 	imgs := u.desktopWindow.getIconImages()
 	// A 0-size slice and nil are distinguished here.
@@ -1657,14 +1688,6 @@ func (u *glfwBackend) updateIconIfNeeded() error {
 	return thread.CallWithArgAndResult(u.mainThread, func(a args) error {
 		u := a.u
 		if u.isTerminated() {
-			return nil
-		}
-		// Keep icon images pending while fullscreen, where SetIcon fails (#1578).
-		f, err := u.isFullscreen()
-		if err != nil {
-			return err
-		}
-		if f {
 			return nil
 		}
 		if err := u.window.SetIcon(a.newImgs); err != nil {

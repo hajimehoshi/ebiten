@@ -73,6 +73,29 @@ func chooseImage(images []*Image, width, height int) *Image {
 	return closest
 }
 
+// writeIconPixels fills the BGRA bitmap and returns the monochrome AND mask.
+func writeIconPixels(dst []byte, img *Image) []byte {
+	// CreateBitmap requires word-aligned rows, with the leftmost bit first.
+	stride := (img.Width + 15) / 16 * 2
+	mask := make([]byte, stride*img.Height)
+	for y := range img.Height {
+		for x := range img.Width {
+			i := 4 * (y*img.Width + x)
+			if img.Pixels[i+3] == 0 {
+				// With all-zero alpha, Windows uses (background AND mask) XOR color.
+				mask[y*stride+x/8] |= 0x80 >> (x % 8)
+				clear(dst[i : i+4])
+				continue
+			}
+			dst[i] = img.Pixels[i+2]
+			dst[i+1] = img.Pixels[i+1]
+			dst[i+2] = img.Pixels[i]
+			dst[i+3] = img.Pixels[i+3]
+		}
+	}
+	return mask
+}
+
 func createIcon(image *Image, xhot, yhot int, icon bool) (_HICON, error) {
 	var bi _BITMAPV5HEADER
 	bi.bV5Size = uint32(unsafe.Sizeof(bi))
@@ -100,22 +123,15 @@ func createIcon(image *Image, xhot, yhot int, icon bool) (_HICON, error) {
 		_ = _DeleteObject(_HGDIOBJ(color))
 	}()
 
-	mask, err := _CreateBitmap(int32(image.Width), int32(image.Height), 1, 1, nil)
+	target := unsafe.Slice((*byte)(unsafe.Pointer(targetPtr)), len(image.Pixels))
+	bits := writeIconPixels(target, image)
+	mask, err := _CreateBitmap(int32(image.Width), int32(image.Height), 1, 1, unsafe.Pointer(unsafe.SliceData(bits)))
 	if err != nil {
 		return 0, err
 	}
 	defer func() {
 		_ = _DeleteObject(_HGDIOBJ(mask))
 	}()
-
-	source := image.Pixels
-	target := unsafe.Slice((*byte)(unsafe.Pointer(targetPtr)), len(source))
-	for i := range len(source) / 4 {
-		target[4*i] = source[4*i+2]
-		target[4*i+1] = source[4*i+1]
-		target[4*i+2] = source[4*i+0]
-		target[4*i+3] = source[4*i+3]
-	}
 
 	var iconInt32 int32
 	if icon {
@@ -2112,6 +2128,14 @@ func (w *Window) platformSetWindowMonitor(monitor *Monitor, xpos, ypos, width, h
 			flags); err != nil {
 			return err
 		}
+
+		// If an icon is set while the window is fullscreen and has no title bar, the title bar doesn't
+		// show it after leaving the fullscreen mode (#1587). Send the current icons again.
+		// Clear each icon first, as sending the same icon again doesn't update the title bar.
+		for _, t := range []_WPARAM{_ICON_BIG, _ICON_SMALL} {
+			icon := _SendMessageW(w.platform.handle, _WM_SETICON, t, 0)
+			_SendMessageW(w.platform.handle, _WM_SETICON, t, _LPARAM(icon))
+		}
 	}
 
 	return nil
@@ -2537,11 +2561,13 @@ func platformGetKeyScancode(key Key) int {
 	return _glfw.platformWindow.scancodes[key]
 }
 
-func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
-	if microsoftgdk.IsXbox() {
-		return nil
-	}
+const MaxCursorSize = math.MaxInt32 // BITMAPV5HEADER dimensions are LONGs.
 
+func platformCustomCursorSupported() bool {
+	return !microsoftgdk.IsXbox()
+}
+
+func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int, _ float64) error {
 	b := img.Bounds()
 	w := b.Dx()
 	h := b.Dy()
@@ -2555,6 +2581,9 @@ func (c *Cursor) platformCreateCursor(img *image.NRGBA, xhot, yhot int) error {
 	}
 
 	handle, err := createIcon(&Image{Width: w, Height: h, Pixels: pixels}, xhot, yhot, false)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return fmt.Errorf("%w: %w", ErrFormatUnavailable, err)
+	}
 	if err != nil {
 		return err
 	}

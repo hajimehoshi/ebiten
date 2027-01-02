@@ -366,14 +366,32 @@ func (w *Window) SetCursorPos(xpos, ypos float64) error {
 	}
 }
 
-func CreateCursor(img image.Image, xhot, yhot int) (*Cursor, error) {
+func CustomCursorSupported() (bool, error) {
+	if !_glfw.initialized {
+		return false, ErrNotInitialized
+	}
+
+	return platformCustomCursorSupported(), nil
+}
+
+// CreateCursor takes the image and hotspot in display pixels.
+// scale is the number of display pixels per logical pixel.
+func CreateCursor(img image.Image, xhot, yhot int, scale float64) (*Cursor, error) {
 	if !_glfw.initialized {
 		return nil, ErrNotInitialized
+	}
+
+	if !(scale > 0) {
+		return nil, fmt.Errorf("%w: invalid cursor scale", ErrInvalidValue)
 	}
 
 	b := img.Bounds()
 	if b.Dx() <= 0 || b.Dy() <= 0 {
 		return nil, fmt.Errorf("%w: invalid image dimensions for cursor", ErrInvalidValue)
+	}
+
+	if !platformCustomCursorSupported() {
+		return nil, fmt.Errorf("%w: custom cursors are not supported", ErrAPIUnavailable)
 	}
 
 	// Convert image to NRGBA.
@@ -386,7 +404,7 @@ func CreateCursor(img image.Image, xhot, yhot int) (*Cursor, error) {
 	cursor := &Cursor{}
 	_glfw.cursors = append(_glfw.cursors, cursor)
 
-	if err := cursor.platformCreateCursor(nrgba, xhot, yhot); err != nil {
+	if err := cursor.platformCreateCursor(nrgba, xhot, yhot, scale); err != nil {
 		return nil, errors.Join(err, cursor.Destroy())
 	}
 

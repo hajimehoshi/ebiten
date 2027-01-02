@@ -16,7 +16,10 @@ package metal
 
 import (
 	"fmt"
+	"runtime"
+	"sync"
 
+	"github.com/hajimehoshi/ebiten/v2/internal/cocoa"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver"
 	"github.com/hajimehoshi/ebiten/v2/internal/graphicsdriver/metal/mtl"
 	"github.com/hajimehoshi/ebiten/v2/internal/shaderir"
@@ -29,35 +32,57 @@ type shaderRpsKey struct {
 	screen bool
 }
 
+type shaderInitResult struct {
+	lib mtl.Library
+	vs  mtl.Function
+	fs  mtl.Function
+	err error
+}
+
 type Shader struct {
 	id       graphicsdriver.ShaderID
 	graphics *Graphics
 
-	ir   *shaderir.Program
-	lib  mtl.Library
-	fs   mtl.Function
-	vs   mtl.Function
-	rpss map[shaderRpsKey]mtl.RenderPipelineState
+	ir *shaderir.Program
+
+	job *shaderCompileJob
+	shaderInitResult
+
+	mu       sync.Mutex
+	disposed bool
+	rpss     map[shaderRpsKey]mtl.RenderPipelineState
 }
 
-func newShader(id graphicsdriver.ShaderID, graphics *Graphics, device mtl.Device, program *shaderir.Program) (*Shader, error) {
+func newShader(id graphicsdriver.ShaderID, graphics *Graphics, device mtl.Device, program *shaderir.Program) *Shader {
 	s := &Shader{
 		id:       id,
 		graphics: graphics,
 		ir:       program,
 		rpss:     map[shaderRpsKey]mtl.RenderPipelineState{},
 	}
-	if err := s.init(device); err != nil {
-		return nil, err
-	}
-	return s, nil
+	s.job = theShaderCompileQueue.schedule(func() {
+		s.shaderInitResult = compileShader(device, program)
+	})
+	return s
 }
 
 func (s *Shader) ID() graphicsdriver.ShaderID {
 	return s.id
 }
 
+func (s *Shader) awaitInitialization() error {
+	s.job.run()
+	return s.err
+}
+
 func (s *Shader) Dispose() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.disposed {
+		return
+	}
+	s.disposed = true
+	s.job.cancelAndWait()
 	for key, rps := range s.rpss {
 		rps.Release()
 		delete(s.rpss, key)
@@ -77,23 +102,30 @@ func (s *Shader) Dispose() {
 	s.graphics.removeShader(s)
 }
 
-func (s *Shader) init(device mtl.Device) (err error) {
+func compileShader(device mtl.Device, ir *shaderir.Program) (res shaderInitResult) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := cocoa.NSAutoreleasePool_new()
+	defer pool.Release()
+
 	var src string
 	var lib mtl.Library
-	if libBin, ok := shaderprecomp.MetalLibrary(s.ir.SourceID, metalLibraryPlatform()); ok {
+	if libBin, ok := shaderprecomp.MetalLibrary(ir.SourceID, metalLibraryPlatform()); ok {
+		var err error
 		lib, err = device.NewLibraryWithData(libBin)
 		if err != nil {
-			return err
+			return shaderInitResult{err: err}
 		}
 	} else {
-		src = msl.Compile(s.ir)
+		src = msl.Compile(ir)
+		var err error
 		lib, err = device.NewLibraryWithSource(src, mtl.CompileOptions{})
 		if err != nil {
-			return fmt.Errorf("metal: device.NewLibraryWithSource failed: %w, source: %s", err, src)
+			return shaderInitResult{err: fmt.Errorf("metal: device.NewLibraryWithSource failed: %w, source: %s", err, src)}
 		}
 	}
 	defer func() {
-		if err != nil {
+		if res.err != nil {
 			lib.Release()
 		}
 	}()
@@ -101,12 +133,12 @@ func (s *Shader) init(device mtl.Device) (err error) {
 	vs, err := lib.NewFunctionWithName(msl.VertexName)
 	if err != nil {
 		if src != "" {
-			return fmt.Errorf("metal: lib.NewFunctionWithName for vertex failed: %w, source: %s", err, src)
+			return shaderInitResult{err: fmt.Errorf("metal: lib.NewFunctionWithName for vertex failed: %w, source: %s", err, src)}
 		}
-		return fmt.Errorf("metal: lib.NewFunctionWithName for vertex failed: %w", err)
+		return shaderInitResult{err: fmt.Errorf("metal: lib.NewFunctionWithName for vertex failed: %w", err)}
 	}
 	defer func() {
-		if err != nil {
+		if res.err != nil {
 			vs.Release()
 		}
 	}()
@@ -114,24 +146,34 @@ func (s *Shader) init(device mtl.Device) (err error) {
 	fs, err := lib.NewFunctionWithName(msl.FragmentName)
 	if err != nil {
 		if src != "" {
-			return fmt.Errorf("metal: lib.NewFunctionWithName for fragment failed: %w, source: %s", err, src)
+			return shaderInitResult{err: fmt.Errorf("metal: lib.NewFunctionWithName for fragment failed: %w, source: %s", err, src)}
 		}
-		return fmt.Errorf("metal: lib.NewFunctionWithName for fragment failed: %w", err)
+		return shaderInitResult{err: fmt.Errorf("metal: lib.NewFunctionWithName for fragment failed: %w", err)}
 	}
 
-	s.lib = lib
-	s.fs = fs
-	s.vs = vs
-	return nil
+	return shaderInitResult{
+		lib: lib,
+		vs:  vs,
+		fs:  fs,
+	}
 }
 
 func (s *Shader) RenderPipelineState(view *view, blend graphicsdriver.Blend, screen bool) (mtl.RenderPipelineState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.disposed {
+		return mtl.RenderPipelineState{}, fmt.Errorf("metal: shader is disposed")
+	}
 	key := shaderRpsKey{
 		blend:  blend,
 		screen: screen,
 	}
 	if rps, ok := s.rpss[key]; ok {
 		return rps, nil
+	}
+
+	if err := s.awaitInitialization(); err != nil {
+		return mtl.RenderPipelineState{}, err
 	}
 
 	rpld := mtl.RenderPipelineDescriptor{

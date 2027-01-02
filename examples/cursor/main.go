@@ -30,10 +30,13 @@ const (
 	screenHeight = 480
 )
 
+var customCursorRect = image.Rect(300, 300, 400, 400)
+
 type Game struct {
-	grids      map[image.Rectangle]ebiten.CursorShapeType
-	gridColors map[image.Rectangle]color.Color
-	cursor     ebiten.CursorShapeType
+	grids        map[image.Rectangle]ebiten.CursorShapeType
+	gridColors   map[image.Rectangle]color.Color
+	cursor       ebiten.CursorShapeType
+	customCursor *ebiten.CustomCursorShape
 }
 
 func (g *Game) Update() error {
@@ -52,6 +55,12 @@ func (g *Game) Update() error {
 		g.cursor = cursor
 	}
 
+	if pt.In(customCursorRect) {
+		ebiten.SetCustomCursorShape(g.customCursor)
+	} else {
+		ebiten.SetCustomCursorShape(nil)
+	}
+
 	if inpututil.IsKeyJustPressed(ebiten.KeyC) {
 		switch ebiten.CursorMode() {
 		case ebiten.CursorModeVisible:
@@ -65,8 +74,15 @@ func (g *Game) Update() error {
 }
 
 func (g *Game) Draw(screen *ebiten.Image) {
+	ebitenutil.DebugPrintAt(screen, "C: Toggle visibility", 0, 20)
+
 	for r, c := range g.gridColors {
 		vector.FillRect(screen, float32(r.Min.X), float32(r.Min.Y), float32(r.Dx()), float32(r.Dy()), c, false)
+	}
+
+	if image.Pt(ebiten.CursorPosition()).In(customCursorRect) {
+		ebitenutil.DebugPrint(screen, "CursorShape: Custom (desktops only)")
+		return
 	}
 
 	switch ebiten.CursorShape() {
@@ -97,8 +113,18 @@ func (g *Game) Layout(outsideWidth, outsideHeight int) (int, int) {
 	return screenWidth, screenHeight
 }
 
+func cursorImage(scale int) image.Image {
+	img := ebiten.NewImage(24*scale, 24*scale)
+	s := float32(scale)
+	vector.FillCircle(img, 12*s, 12*s, 10*s, color.White, true)
+	vector.FillCircle(img, 12*s, 12*s, 8*s, color.RGBA{0xff, 0x60, 0x20, 0xff}, true)
+
+	return img
+}
+
 func main() {
 	g := &Game{
+		customCursor: ebiten.NewCustomCursorShape([]image.Image{cursorImage(1), cursorImage(2)}, 24, 24, 12, 12),
 		grids: map[image.Rectangle]ebiten.CursorShapeType{
 			image.Rect(100, 100, 200, 200): ebiten.CursorShapeDefault,
 			image.Rect(200, 100, 300, 200): ebiten.CursorShapeText,
@@ -111,7 +137,9 @@ func main() {
 			image.Rect(100, 300, 200, 400): ebiten.CursorShapeMove,
 			image.Rect(200, 300, 300, 400): ebiten.CursorShapeNotAllowed,
 		},
-		gridColors: map[image.Rectangle]color.Color{},
+		gridColors: map[image.Rectangle]color.Color{
+			customCursorRect: color.RGBA{0x40, 0x80, 0x40, 0xff},
+		},
 	}
 	for rect, c := range g.grids {
 		clr := color.RGBA{0x40, 0x40, 0x40, 0xff}

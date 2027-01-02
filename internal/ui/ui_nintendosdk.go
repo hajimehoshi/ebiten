@@ -153,10 +153,6 @@ func (*UserInterface) Window() Window {
 	return &nullWindow{}
 }
 
-func (u *UserInterface) updateIconIfNeeded() error {
-	return nil
-}
-
 type Monitor struct{}
 
 var theMonitor = &Monitor{}
