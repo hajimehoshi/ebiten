@@ -1110,6 +1110,8 @@ func BeginFrame(graphicsDriver graphicsdriver.Graphics) error {
 	}
 
 	inFrame = true
+	driver, ok := graphicsDriver.(interface{ SupportsAsyncShaderCompilation() bool })
+	compileShadersEarly = ok && driver.SupportsAsyncShaderCompilation()
 
 	var err error
 	initOnce.Do(func() {

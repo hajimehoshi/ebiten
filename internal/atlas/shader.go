@@ -85,12 +85,29 @@ type Shader struct {
 	cleanup runtime.Cleanup
 }
 
+var compileShadersEarly bool
+
 func NewShader(ir *shaderir.Program, name string) *Shader {
-	// A shader is initialized lazily, and the lock is not needed.
-	return &Shader{
+	s := &Shader{
 		ir:   ir,
 		name: name,
 	}
+
+	// Drivers that compile asynchronously can start work before the first draw (#3881).
+	// Outside a frame, check the active driver when the next frame begins.
+	theLocks.lockBackends()
+	defer theLocks.unlockBackends()
+
+	if !inFrame {
+		appendDeferred(func() {
+			if compileShadersEarly {
+				s.ensureShader()
+			}
+		})
+	} else if compileShadersEarly {
+		s.ensureShader()
+	}
+	return s
 }
 
 // shaderCleanupArg is an argument for a Shader's cleanup function.
