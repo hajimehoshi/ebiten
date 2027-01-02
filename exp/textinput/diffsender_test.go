@@ -414,3 +414,53 @@ func TestHandlePlatformStateBeforeSessionRegistration(t *testing.T) {
 		t.Errorf("CommitKind = %d, want %d", got, want)
 	}
 }
+
+func TestDiffSenderQueuedEditAfterTextNormalization(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		before     string
+		edit       string
+		wantBefore string
+	}{
+		{
+			name:       "delete after fullwidth normalization",
+			before:     "ａ",
+			wantBefore: "ａ",
+		},
+		{
+			name:   "replace unchanged text",
+			before: "a",
+			edit:   "b",
+		},
+		{
+			name:       "replace after fullwidth normalization",
+			before:     "ａ",
+			edit:       "b",
+			wantBefore: "ａ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := textinput.NewDiffSender("", "")
+			d.TrySend("a", 1, 1, false, textinput.CommitRegular)
+			d.TrySend(tc.edit, len(tc.edit), len(tc.edit), false, textinput.CommitRegular)
+			if err := d.Update(); err != nil {
+				t.Fatal(err)
+			}
+			if c := d.Commit(); c == nil || c.Text() != "a" {
+				t.Fatal("the first session did not commit a")
+			}
+			c := commitForNextSession(t, d, tc.before, "")
+			if got := c.Text(); got != tc.edit {
+				t.Errorf("Text = %q, want %q", got, tc.edit)
+			}
+			before, after := c.SurroundingText()
+			if before != tc.wantBefore || after != "" {
+				t.Errorf("SurroundingText = %q, %q, want %q, empty", before, after, tc.wantBefore)
+			}
+			rb, ra := c.IsSurroundingTextReplaced()
+			if rb != (tc.wantBefore != tc.before) || ra {
+				t.Errorf("IsSurroundingTextReplaced = %v, %v", rb, ra)
+			}
+		})
+	}
+}

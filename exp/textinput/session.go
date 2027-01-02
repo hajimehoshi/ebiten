@@ -193,13 +193,13 @@ func (s *session) drain() error {
 				replStart := st.ReplacementStartInBytes
 				replEnd := st.ReplacementEndInBytes
 				preLen := len(s.textBeforeCaret)
+				total := preLen + len(s.textAfterCaret)
 				switch {
 				case st.ReplacementRelativeToCaret:
 					// The edit was diffed against a buffer whose caret sat where
 					// this session's does, but whose surrounding text was the
 					// previous session's. Clamp: this session decides how much
 					// text around the caret it exposes.
-					total := preLen + len(s.textAfterCaret)
 					replStart = min(max(preLen+replStart, 0), total)
 					replEnd = min(max(preLen+replEnd, replStart), total)
 				case replStart == noReplacement || replEnd == noReplacement:
@@ -207,19 +207,19 @@ func (s *session) drain() error {
 					replEnd = preLen
 				default:
 					// A platform or host can report a range outside this session's surrounding text.
-					total := preLen + len(s.textAfterCaret)
 					replStart = min(max(replStart, 0), total)
 					replEnd = min(max(replEnd, replStart), total)
-					// An invalid byte offset must not split a UTF-8 rune.
-					isRuneBoundary := func(offset int) bool {
-						if offset < preLen {
-							return utf8.RuneStart(s.textBeforeCaret[offset])
-						}
-						return offset == total || utf8.RuneStart(s.textAfterCaret[offset-preLen])
+				}
+				// The receiving session may have different surrounding text from the
+				// previous session, so a relative offset can also split a UTF-8 rune.
+				isRuneBoundary := func(offset int) bool {
+					if offset < preLen {
+						return utf8.RuneStart(s.textBeforeCaret[offset])
 					}
-					if !isRuneBoundary(replStart) || !isRuneBoundary(replEnd) {
-						replStart, replEnd = preLen, preLen
-					}
+					return offset == total || utf8.RuneStart(s.textAfterCaret[offset-preLen])
+				}
+				if !isRuneBoundary(replStart) || !isRuneBoundary(replEnd) {
+					replStart, replEnd = preLen, preLen
 				}
 				s.commitKind = st.CommitKind
 				s.commit = Commit{
